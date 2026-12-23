@@ -1,0 +1,4 @@
+Pillow>=11.2.1
+PyAutoGUI==0.9.54
+psutil>=5.9
+pyinstaller>=6.10

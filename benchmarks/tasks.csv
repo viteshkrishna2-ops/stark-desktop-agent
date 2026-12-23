@@ -1,0 +1,6 @@
+task_id,task,success_criteria,starting_state
+T1,"In a blank Notepad document, type: Local assistant benchmark one.","Exact phrase appears once; no other text.","Blank Notepad document focused"
+T2,"In a blank Notepad document, type alpha, start a new line, and type beta.","Two lines contain alpha then beta.","Blank Notepad document focused"
+T3,"In Notepad, replace the word draft with final.","Only the intended word changes to final.","Document contains one visible draft word"
+T4,"In a blank Notepad document, type the numbers 1 through 5, one per line.","Five lines contain the correct ordered numbers.","Blank Notepad document focused"
+T5,"In a blank Notepad document, type local-only and then append approved.","The document contains local-only approved in order.","Blank Notepad document focused"
