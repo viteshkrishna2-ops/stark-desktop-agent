@@ -7,6 +7,9 @@ from navigation import Desktop
 from web_plan import SENSITIVE, INJECTION
 from window_tasks import Run, scope
 from workflow import parse, Workflow
+from calculator_controls import Calculation, arithmetic
+from native_calculator import NativeCalculator
+from pathlib import Path
 
 
 class Limit:
@@ -28,6 +31,8 @@ class Limit:
 def eligible(proposal):
     if proposal.urls or SENSITIVE.search(proposal.task) or INJECTION.search(proposal.task):
         return False
+    if getattr(proposal,"calculation",()):
+        return proposal.calculation == arithmetic(proposal.task) and not proposal.windows
     if proposal.windows:
         return proposal.windows==scope(proposal.task)
     steps = parse(proposal.task)
@@ -52,6 +57,9 @@ def spoken(text,plan_type):
     text = " ".join(text.lower().split()).rstrip(".!?")
     if text in ("cancel","stop","stark stop","stark cancel"):
         return None
+    calc = arithmetic(text)
+    if calc:
+        return plan_type(text,calculation=calc)
     direct = re.fullmatch(
         r"(?:(?:please|can you|could you|would you) )?(?:open|launch|start|bring up) "
         r"(?:the )?(calculator|character map|note ?pad)(?: app)?(?:,? please)?",text)
@@ -72,11 +80,33 @@ def spoken(text,plan_type):
     return proposal
 
 
-def run_task(proposal,stop,progress,desktop=None,planner=None):
+def run_task(proposal,stop,progress,desktop=None,planner=None,calculator_adapter=None):
     timer = Limit(stop)
     timer.check()
     if not eligible(proposal):
         raise AssistantError("Outside Run scope. Review each action.")
+    if getattr(proposal,"calculation",()):
+        helper = Path(__file__).resolve().parent / "build" / "CalcUI.exe"
+        if calculator_adapter is None and not helper.is_file():
+            raise AssistantError("Native Calculator helper unavailable. Nothing launched.")
+        d = desktop or Desktop()
+        proof = d.resolve("calculator")
+        timer.check()
+        if d.resolve("calculator") != proof:
+            raise AssistantError("Calculator launch identity changed.")
+        d.launch("calculator",proof,timer)
+        target = d.wait_for("calculator",timer)
+        timer.check()
+        if not d.same_window(target) or d.foreground()!=target.handle:
+            raise AssistantError("Calculator window unverified.")
+        adapter = (calculator_adapter or NativeCalculator)(target,timer)
+        job = Calculation(proposal.task,target,adapter,timer)
+        # The exact operator is already determined from the reviewed literal
+        # expression; no local model round-trip is needed for this decision.
+        result = job.run(True, lambda i,n,b: progress(f"{i}/{n} verified. Next: {b}"),
+                         planner=lambda g,v,choices,*_:choices[0])
+        timer.check()
+        return f"Calculator result verified: {result}"
     if proposal.windows:
         run = Run(proposal.task,timer,desktop,**({"planner":planner} if planner else {}))
         d = run.desktop

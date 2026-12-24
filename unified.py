@@ -21,8 +21,11 @@ class Plan:
     task: str
     urls: tuple = ()
     windows: tuple = ()
+    calculation: tuple = ()
 
     def summary(self):
+        if self.calculation:
+            return "Open blank Calculator and calculate " + " ".join(self.calculation) + ". Verify the final result."
         if self.windows:
             return "Allowed window actions (order reviewed per step)\n"+" / ".join(m.label for m in self.windows)
         if self.urls:
@@ -49,7 +52,10 @@ def plan(goal, stop, port=11434, planner=choose):
         return Plan(goal, urls)
     if '://' in plain:
         raise AssistantError("Use exact space-separated HTTPS addresses ending in a path or slash.")
-    if arithmetic(goal) or (not literals and re.search(r"\bcalculator\b",goal,re.I)
+    calc = arithmetic(goal)
+    if calc:
+        return Plan(goal,calculation=calc)
+    if (not literals and re.search(r"\bcalculator\b",goal,re.I)
                             and re.search(r"\d|\b(?:add|subtract|multiply|divide|compute|calculate|plus|minus|times)\b",goal,re.I)):
         raise AssistantError("Verified Calculator arithmetic needs a native control adapter. No app opened.")
     if not literals:
@@ -222,11 +228,12 @@ class Launcher:
                         self.status.set("No speech recognized.")
                 elif isinstance(result,Plan):
                     self.pending = result
-                    self.next.pack(side="right",pady=(8,0))
+                    if not result.calculation:
+                        self.next.pack(side="right",pady=(8,0))
                     description = result.summary()
                     if eligible(result):
                         self.run_button.pack(side="left",pady=(8,0))
-                        description += "\nRun once within 90s. New blank Notepad only. No saving or sending."
+                        description += ("\nRun once within 90s. Use a blank Calculator only." if result.calculation else "\nRun once within 90s. New blank Notepad only. No saving or sending.")
                     self.status.set(description)
                     self.next.configure(state="normal")
                 else:
@@ -287,7 +294,7 @@ class Launcher:
         self.stop()
         prompt = ("Use the microphone locally for up to 15 seconds. Allow one spoken task for 90 seconds: "
                   "open Calculator, Character Map or blank Notepad and manage only their windows "
-                  "(focus, minimize, maximize or restore). Up to seven actions. No typing or sites. "
+                  "(focus, minimize, maximize or restore), or a supported integer Calculator expression. No typing or sites. "
                   "Say 'Open Calculator'. Simple launches start after 2 seconds. Stop cancels."
                   if automatic else "Replace this task with up to 15 seconds of local dictation?")
         if not messagebox.askyesno("Voice Run" if automatic else "Use microphone?",prompt,

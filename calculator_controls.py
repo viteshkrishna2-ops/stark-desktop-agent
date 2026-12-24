@@ -34,14 +34,14 @@ class ControlAdapter(Protocol):
 
 
 OPS = {"+":("plusButton",add),"-":("minusButton",sub),"*":("multiplyButton",mul)}
-WORDS = {"plus":"+","minus":"-","times":"*","multiplied by":"*"}
+WORDS = {"plus":"+","minus":"-","times":"*","into":"*","multiplied by":"*"}
 ALLOWED = frozenset([f"num{i}Button" for i in range(10)]+[v[0] for v in OPS.values()]+["equalButton"])
 
 
 def arithmetic(goal):
     match = re.fullmatch(
-        r"(?:please )?(?:calculate|compute|what is|use calculator (?:to compute|to calculate)) "
-        r"([1-9][0-9]{0,2}) *(plus|minus|times|multiplied by|[+*-]) *([1-9][0-9]{0,2})"
+        r"(?:please )?(?:(?:open|launch|start) calculator (?:and|then) )?(?:calculate|compute|what is|use calculator (?:to compute|to calculate)) "
+        r"([1-9][0-9]{0,2}) *(plus|minus|times|into|multiplied by|[+*-]) *([1-9][0-9]{0,2})"
         r"(?: in calculator)?[?.]?", " ".join(goal.lower().split()))
     if not match:
         return None
@@ -120,7 +120,14 @@ class Calculation:
                 if (after.generation!=before.generation or after.controls!=before.controls):
                     raise AssistantError("Control set changed.")
                 phase = "result" if button=="equalButton" else "entry" if button.startswith("num") else "operator"
-                if (after.display,after.expression,after.phase)==(display,expression,phase):
+                # Equal left/right digits can leave the Calculator accessibility
+                # display indistinguishable from the operator phase. Accept only
+                # the exact expected observable state after this single invocation;
+                # the final expression and result must still be verified.
+                equivalent_right = (phase == "entry" and before.phase == "operator"
+                                    and after == before and after.display == display
+                                    and after.expression == expression)
+                if (after.display,after.expression,after.phase)==(display,expression,phase) or equivalent_right:
                     before = after
                     break
                 if after!=before or time.monotonic()>=end or self.stop.wait(.025):
