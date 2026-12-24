@@ -67,6 +67,7 @@ class View:
     items: tuple
     releases: tuple = ()
     matches: tuple = ()
+    excerpts: tuple = ()
 
 
 def release_lines(lines):
@@ -91,7 +92,16 @@ def requested_phrase(goal):
     return None
 
 
-def options(goal, urls, view):
+def discovery_link(url, roots):
+    """A discovered, ordinary HTTPS document on an already reviewed exact host."""
+    try:
+        url = validate_url(url)
+    except AssistantError:
+        return False
+    return urlsplit(url).netloc in {urlsplit(root).netloc for root in roots}
+
+
+def options(goal, urls, view, explore=False):
     if INJECTION.search(view.visible) or any(INJECTION.search(item[1]) for item in view.items):
         raise AssistantError("Suspicious instructions in page content. Review manually.")
     if requested_phrase(goal):
@@ -102,6 +112,10 @@ def options(goal, urls, view):
                 return (Choice("navigate", "Open new tab "+url, i),)
         return (Choice("blocked","No match in the sampled page text. Check the pages manually."),)
     out = []
+    if explore:
+        for line in view.excerpts[:8]:
+            if line and not SENSITIVE.search(line) and not INJECTION.search(line):
+                out.append(Choice("evidence", "Read observed excerpt: " + line, text=line))
     if view.releases and re.search(r"release|version",goal,re.I):
         out.append(Choice("read", "Read release information from this page", text=view.releases[0]))
     for i, url in enumerate(urls):
@@ -119,10 +133,16 @@ def options(goal, urls, view):
             continue
         if kind == "summary" and value == "closed":
             out.append(Choice("expand", "Expand "+label, i))
-        elif kind == "a" and href in urls and href not in view.pages:
-            out.append(Choice("link", f"Follow {label} in new tab: {href}", i, href))
-        elif kind == "search" and not value and len(literals)==1 and not SENSITIVE.search(literals[0]):
+        elif kind == "a" and href not in view.pages:
+            if href in urls:
+                out.append(Choice("link", f"Follow {label} in new tab: {href}", i, href))
+            elif explore and len(view.pages) < 4 and discovery_link(href, urls):
+                out.append(Choice("discover", f"Read same-host link {label}: {href}", i, href))
+        elif not explore and kind == "search" and not value and len(literals)==1 and not SENSITIVE.search(literals[0]):
             out.append(Choice("fill", f"Type {literals[0]!r} locally into {label}",i,literals[0]))
+    if explore:
+        out = [c for c in out if c.kind not in ("navigate", "link", "discover") or len(view.pages) < 4]
+        out = out[:45]
     out += [Choice("done","Stop: goal appears complete"),Choice("blocked","Stop: unsupported or ambiguous")]
     return tuple(out)
 

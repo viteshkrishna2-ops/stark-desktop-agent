@@ -6,7 +6,7 @@ import time
 from urllib.parse import urlsplit
 from practice_browser import browser_path
 from note_transfer import Note, lookup_request
-from web_plan import AssistantError, Choice, View, LIMIT, SENSITIVE, options, validate_url, public_only, choose, completion, release_lines, requested_phrase, INJECTION
+from web_plan import AssistantError, Choice, View, LIMIT, SENSITIVE, options, validate_url, public_only, choose, completion, release_lines, requested_phrase, INJECTION, discovery_link
 
 ELEMENTS = 'summary, a[href], input[type="search"]'
 # Fixed application code only. User and model strings are never executed.
@@ -46,6 +46,8 @@ class Session:
         self.index = 0
         self.driver = self.browser = self.context = self.ticket = self.review = None
         self.attempts = 0
+        self.explore = False
+        self.discovered = set()
         self.invalid = False
         self.answer = None
         self.deadline = time.monotonic()+600
@@ -109,7 +111,7 @@ class Session:
 
     def _open(self,url):
         self.guard()
-        if url not in self.urls or url in [p.url for p in self.pages]:
+        if (url not in self.urls and url not in self.discovered) or url in [p.url for p in self.pages]:
             raise AssistantError("Page outside scope or already open.")
         page = self.context.new_page()
         self.pages.append(page)
@@ -135,7 +137,7 @@ class Session:
     def observe(self):
         self.guard()
         if (set(self.context.pages)!=set(self.pages)
-                or any(p.is_closed() or p.url not in self.urls for p in self.pages)):
+                or any(p.is_closed() or p.url not in self.urls and p.url not in self.discovered for p in self.pages)):
             self.invalid = True
             raise AssistantError("Tab set changed.")
         page = self.pages[self.index]
@@ -168,15 +170,27 @@ class Session:
                         and not SENSITIVE.search(line) and line not in evidence):
                     evidence.append(line)
             matches = tuple(evidence[:3])
+        excerpts = []
+        if self.explore:
+            rows = page.locator("h1,h2,h3,h4,p,li,tr,dt,dd,summary").evaluate_all(
+                """(rows)=>rows.slice(0,160).filter(e=>{const b=e.getBoundingClientRect();
+                return b.height && b.top<innerHeight && b.bottom>0})
+                .map(e=>e.innerText.slice(0,240))""")
+            for raw in rows:
+                line = " ".join(raw.split())
+                if INJECTION.search(line):
+                    raise AssistantError("Suspicious page text. Review manually.")
+                if line and line.isprintable() and not SENSITIVE.search(line) and line not in excerpts:
+                    excerpts.append(line)
         return View(page.url,self.index,tuple(p.url for p in self.pages),
-                    data[0],data[1],data[2],data[4],items,releases,matches)
+                    data[0],data[1],data[2],data[4],items,releases,matches,tuple(excerpts[:8]))
 
     def plan(self, planner=choose):
         self.review = None
         if self.attempts>=LIMIT:
             raise AssistantError("Step limit reached.")
         before = self.observe()
-        candidates = options(self.goal,self.urls,before)
+        candidates = options(self.goal,self.urls,before,self.explore)
         if requested_phrase(self.goal):
             candidate, = candidates
             if self.observe() != before:
@@ -206,7 +220,7 @@ class Session:
         self.guard()
         if step not in candidates or self.observe()!=before:
             raise AssistantError("Unexpected option or changed page. Plan again.")
-        if (step.label in self.history and step.kind in ("select","link","navigate","expand")
+        if (step.label in self.history and step.kind in ("select","link","navigate","discover","expand")
                 or step.kind in ("down","up") and self.history[-2:]==[step.label]*2):
             return Choice("blocked","Repeated step paused. Check the page or refine the task.")
         if step.kind not in ("done","blocked"):
@@ -223,15 +237,24 @@ class Session:
                 raise AssistantError("Source changed. No action sent.")
             self.attempts += 1
             return self.note.execute(before,step)
-        if self.observe()!=before or step not in options(self.goal,self.urls,before):
+        if self.observe()!=before or step not in options(self.goal,self.urls,before,self.explore):
             raise AssistantError("Page changed. No action sent.")
         self.guard()
         self.attempts += 1
         page = self.pages[self.index]
-        if step.kind=="read":
+        if step.kind=="evidence":
+            if not self.explore or step.text not in before.excerpts:
+                raise AssistantError("Evidence is not present.")
+        elif step.kind=="read":
             self.answer = (before.url, before.releases)
-        elif step.kind in ("navigate","link"):
-            url = step.text if step.kind=="link" else self.urls[step.target]
+        elif step.kind in ("navigate","link","discover"):
+            url = step.text if step.kind in ("link","discover") else self.urls[step.target]
+            if step.kind=="discover":
+                if not self.explore or len(self.pages)>=4 or not discovery_link(url,self.urls):
+                    raise AssistantError("Link outside read-only scope.")
+                if self.fixtures is not None and url not in self.fixtures:
+                    raise AssistantError("Unknown offline page.")
+                self.discovered.add(url)
             self._open(url)
         elif step.kind=="select":
             self.pages[step.target].bring_to_front()
@@ -245,8 +268,9 @@ class Session:
         else:
             raise AssistantError("Unsupported operation.")
         after = self.observe()
-        if not ((step.kind=="read" and after==before and after.releases and after.releases[0]==step.text)
-                or (step.kind in ("navigate","link") and after.url==url)
+        if not ((step.kind=="evidence" and after==before and step.text in after.excerpts)
+                or (step.kind=="read" and after==before and after.releases and after.releases[0]==step.text)
+                or (step.kind in ("navigate","link","discover") and after.url==url)
                 or (step.kind=="select" and after.tab==step.target and after.url==before.pages[step.target])
                 or (step.kind in ("down","up") and (after.y-before.y)*(1 if step.kind=="down" else -1)>0)
                 or (step.kind in ("fill","expand") and len(after.items)>step.target and
@@ -339,3 +363,57 @@ class LookupGrant:
             check()
             expected = s.execute(step)
         raise AssistantError("Page limit reached.")
+
+
+class ReadGoalGrant:
+    """One review of an isolated, read-only task on explicit public hosts.
+
+    The model selects a freshly observed option. No model-generated URL or text
+    is executed. A result is an observed excerpt, not proof the entire goal was met.
+    """
+    ALLOWED = frozenset(("navigate","link","discover","select","down","up","expand","read","evidence"))
+    def __init__(self, session):
+        if session.pages or session.history or session.note or requested_phrase(session.goal):
+            raise AssistantError("Start a fresh general reading task; use Run lookup for quoted phrases.")
+        self.session = session
+        self.goal,self.urls,self.stop,self.fixtures = session.goal,session.urls,session.stop,session.fixtures
+        self.used = False
+
+    def run(self, progress):
+        if self.used:
+            raise AssistantError("Read-only task review already consumed.")
+        self.used = True
+        s = self.session
+        s.deadline = min(s.deadline,time.monotonic()+90)
+        def check():
+            s.guard()
+            if s.goal!=self.goal or s.urls!=self.urls or s.stop is not self.stop or s.fixtures is not self.fixtures:
+                raise AssistantError("Reading scope changed.")
+        try:
+            check()
+            if s.pages or s.history:
+                raise AssistantError("Reader already started.")
+            s.explore=True
+            progress("Opening reviewed start page")
+            expected=s.start()
+            for i in range(8):
+                check()
+                if s.observe()!=expected:
+                    raise AssistantError("Page changed during reading.")
+                step=s.plan()
+                check()
+                if step.kind=="blocked":
+                    return step
+                if step.kind=="done":
+                    return Choice("blocked","Planner stopped; complete task result not independently verified. Inspect the page.")
+                if step.kind not in self.ALLOWED or s.review!=(expected,step):
+                    raise AssistantError("Action outside read-only task scope.")
+                progress(f"{i+1}/8: {step.label}")
+                check()
+                expected=s.execute(step)
+                if step.kind in ("read","evidence"):
+                    return Choice("done","Observed evidence from "+expected.url+"\n"+step.text+"\nCheck that this answers the goal.")
+            return Choice("blocked","Eight-step reading limit reached. Review the page.")
+        finally:
+            s.review=None
+            s.explore=False

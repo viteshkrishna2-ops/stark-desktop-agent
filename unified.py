@@ -14,6 +14,7 @@ from note_transfer import lookup_request
 from web_plan import AssistantError, Choice, View, choose, SENSITIVE, INJECTION, validate_url
 from runtime import start_server
 from task_run import eligible, spoken, run_task
+from dialogue import Dialogue, ASK_RESULT
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,7 @@ class Launcher:
         self.events = queue.Queue()
         self.cancel = threading.Event()
         self.pending = None
+        self.dialogue = Dialogue()
         root.title("Stark   /   Local assistant")
         root.attributes("-topmost", True)
         root.configure(bg="#15191e")
@@ -193,7 +195,16 @@ class Launcher:
             return
         self.stop()
         self.cancel = token = threading.Event()
-        goal = self.goal.get()
+        raw = self.goal.get()
+        try:
+            goal = self.dialogue.resolve(raw)
+            if ASK_RESULT.fullmatch(raw.strip()):
+                self.status.set(goal)
+                return
+        except AssistantError as exc:
+            self.status.set(str(exc))
+            return
+        self.dialogue.set_goal(goal)
         self.status.set("Planning locally...")
         def work():
             try:
@@ -211,6 +222,7 @@ class Launcher:
                 if isinstance(result,dict):
                     self.status.set(result["message"])
                     if result.get("final"):
+                        self.dialogue.finished(result["message"])
                         self.entry.configure(state="normal")
                         self.entry.focus_set()
                     continue
@@ -242,13 +254,33 @@ class Launcher:
 
     def queue_spoken(self,text):
         try:
-            proposal = spoken(text,Plan)
+            resolved = self.dialogue.resolve(text)
+            if ASK_RESULT.fullmatch(text.strip()):
+                self.status.set(resolved)
+                return
         except AssistantError as exc:
             self.status.set(str(exc))
+            return
+        try:
+            proposal = spoken(resolved,Plan)
+        except AssistantError:
+            # Spoken text outside automatic scope becomes a reviewed plan,
+            # never an automatic grant. Resolve follow-ups before planning.
+            self.goal.set(resolved)
+            self.cancel = token = threading.Event()
+            def review_when_ready():
+                if self.cancel is not token or token.is_set() or self.goal.get()!=resolved:
+                    return
+                if getattr(self,"worker",None) and self.worker.is_alive():
+                    self.root.after(60,review_when_ready)
+                else:
+                    self.begin()
+            self.root.after(60,review_when_ready)
             return
         if not proposal:
             self.stop()
             return
+        self.dialogue.set_goal(resolved)
         self.cancel = token = threading.Event()
         self.pending = proposal
         delay = 2 if len(proposal.summary().splitlines())==1 else 4
@@ -264,6 +296,7 @@ class Launcher:
             return
         self.stop()
         self.cancel = token = threading.Event()
+        self.dialogue.started()
         self.entry.configure(state="disabled")
         self.status.set("Validating approved targets. Stop cancels remaining steps.")
         def progress(message):
@@ -319,6 +352,7 @@ class Launcher:
             self.open(self.pending)
 
     def open(self, proposal):
+        self.dialogue.started()
         self.stop()
         self.root.after_cancel(self.timer)
         self.root.unbind("<Escape>")
@@ -351,9 +385,11 @@ if __name__ == "__main__":
         sys.exit(0)
     from overlay_keys import Hotkeys, attach
     prefill = sys.argv[1:] == ["--disposable"]
+    dialogue = Dialogue()
     while True:
         window = tk.Tk()
         launcher = Launcher(window)
+        launcher.dialogue = dialogue
         keys = Hotkeys()
         attach(launcher,keys)
         if prefill:

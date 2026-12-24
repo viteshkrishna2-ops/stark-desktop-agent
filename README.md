@@ -417,3 +417,22 @@ Verification for this source change: 10 new mocked speech-backend tests, the
 existing audio-cancel test, and the rest of the platform-independent suite.
 Actual Windows microphone accuracy and inference latency must be verified on
 the target machine after setup.
+
+
+### Reading goals and session follow-ups (preview)
+
+The unified launcher remembers the previous goal and verified Calculator result
+in memory for the current Stark session. Say “retry it” for an eligible
+calculation or a task that never ran, or ask “what was the result?” after a
+verified result. A failed or partly completed non-calculation task is not
+automatically replayed. Follow-ups outside the spoken execution scope enter
+normal review instead of granting new authority.
+
+For a general public reading goal, give the starting HTTPS address, open the
+web review, select online pages and disable Plan only, then use **Run reading
+goal**. One approval permits up to eight read-only steps and four pages for
+90 seconds in an isolated session. The model can choose observed same-host
+links, scroll, expand sections, or select observed evidence. No dynamic
+scripts, authentication, forms, sending, external hosts or file downloads.
+The displayed excerpt is evidence from the page, not a guarantee that the
+entire goal was solved. Normal per-step review remains available.

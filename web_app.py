@@ -8,7 +8,7 @@ from tkinter import messagebox, ttk
 from benchmark_web import PAGES, ROOT
 from runtime import start_server
 from note_transfer import TransferGrant
-from web_session import Session, ScrollGrant, LookupGrant
+from web_session import Session, ScrollGrant, LookupGrant, ReadGoalGrant
 from web_plan import AssistantError, LIMIT, requested_phrase
 
 
@@ -51,6 +51,8 @@ class Window:
         self.begin.pack(side="left")
         self.lookup = ttk.Button(controls,text="Run lookup",command=lambda:self.start(True))
         self.lookup.pack(side="left",padx=3)
+        self.read_goal = ttk.Button(controls,text="Run reading goal",command=lambda:self.start("read"))
+        self.read_goal.pack(side="left",padx=3)
         self.epoch = 0
         self.approve = ttk.Button(controls,text="Approve step",command=self.execute,state="disabled")
         self.approve.pack(side="left",padx=4)
@@ -87,7 +89,7 @@ class Window:
                 raise AssistantError("Goal or pages changed. Review the new request in the launcher.")
             session = Session(task,urls,threading.Event(),
                               fixtures=None if online else PAGES,online=online)
-            grant = LookupGrant(session) if batch else None
+            grant = ReadGoalGrant(session) if batch=="read" else LookupGrant(session) if batch else None
             epoch = self.epoch
         except Exception as error:
             self.status.set(str(error))
@@ -98,7 +100,11 @@ class Window:
         prompt = ("Open the first page and look for the quoted phrase locally? No model call."
                   if requested_phrase(session.goal) else
                   "Open the first page and send its visible text and labels to local Ollama?")
-        if batch:
+        if batch=="read":
+            prompt = ("Run this goal with one review. Up to eight read-only actions, four pages and 90 seconds. "
+                      "May follow ordinary links on the exact reviewed hosts, read, expand or scroll. "
+                      "No scripts, forms, typing, sign-ins, submissions, downloads or external hosts.\n"+task)
+        elif batch:
             prompt = ("Find the quoted phrase on the listed pages in order, stopping at the first match. "
                       "One read per page, 90 seconds, no clicks or typing. No model inference.\n"+task)
         if session.note:
@@ -110,12 +116,13 @@ class Window:
         if epoch!=self.epoch or (batch and self.dry.get()):
             return
         self.lookup.configure(state="disabled")
+        self.read_goal.configure(state="disabled")
         self.session = session
         self.pool = ThreadPoolExecutor(max_workers=1)
         for widget in (self.goal,self.urls,self.live,self.sim):
             widget.configure(state="disabled")
         self.begin.configure(text="Replan")
-        self.work("lookup" if batch else "start",grant)
+        self.work("read_goal" if batch=="read" else "lookup" if batch else "start",grant)
 
     def work(self, operation, grant=None):
         if self.busy or not self.session:
@@ -130,7 +137,7 @@ class Window:
         self.preview.set("Stop cancels remaining steps.")
         def run():
             try:
-                if operation in ("lookup","transfer"):
+                if operation in ("lookup","transfer","read_goal"):
                     proposal = grant.run(lambda msg:self.events.put((session,None,("progress",msg))))
                     self.events.put((session,proposal,""))
                     return
@@ -223,6 +230,7 @@ class Window:
         self.transfer.pack_forget()
         self.epoch += 1
         self.lookup.configure(state="normal")
+        self.read_goal.configure(state="normal")
         if self.session:
             self.session.stop.set()
             self.pool.submit(self.session.close)

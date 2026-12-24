@@ -17,13 +17,17 @@ class CalcUI {
         "plusButton","minusButton","multiplyButton","equalButton"};
     static IntPtr hwnd;
     static int owner,calc;
+    static string stage = "arguments";
     static void Require(bool ok) { if(!ok) throw new InvalidOperationException(); }
     static string Identity() {
+        stage="foreground";
         int pid;
         Require(hwnd!=IntPtr.Zero && GetForegroundWindow()==hwnd && IsWindowEnabled(hwnd)
             && !IsIconic(hwnd) && GetLastActivePopup(hwnd)==hwnd);
+        stage="owner";
         GetWindowThreadProcessId(hwnd,out pid);
         Require(pid==owner);
+        stage="process";
         using(Process host=Process.GetProcessById(owner))
         using(Process app=Process.GetProcessById(calc)) {
             if(owner!=calc) Require(String.Equals(host.MainModule.FileName,
@@ -35,6 +39,7 @@ class CalcUI {
         }
     }
     static AutomationElement Find(AutomationElement root,string id) {
+        stage="control-"+id;
         AutomationElementCollection found=root.FindAll(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.AutomationIdProperty,id));
         Require(found.Count==1);
@@ -43,9 +48,11 @@ class CalcUI {
         return e;
     }
     static string Normalize(string display,string expression) {
+        stage="display-format";
         string d=Regex.Replace(display,@"^Display is\s+","").Replace("\u2212","-").Trim();
         Require(Regex.IsMatch(d,@"^-?(?:[0-9]{1,6}|[0-9]{1,3},[0-9]{3})$"));
         d=d.Replace(",","");
+        stage="expression-format";
         string e=Regex.Replace(expression,@"^Expression is\s*","").Replace("\u00d7","*")
             .Replace("\u2212","-").Replace("plus","+").Replace("minus","-")
             .Replace("multiply by","*").Replace("times","*").Replace("equals","=").Replace(" ","");
@@ -57,14 +64,18 @@ class CalcUI {
     static string Read(string requested,out InvokePattern action) {
         action=null;
         string generation=Identity();
+        stage="automation-root";
         AutomationElement root=AutomationElement.FromHandle(hwnd);
         Require(root.Current.ProcessId==owner || root.Current.ProcessId==calc);
+        stage="modal";
         Require(root.FindFirst(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Window))==null);
         AutomationElement mode=Find(root,"Header");
+        stage="mode";
         Require(mode.Current.Name=="Standard" || mode.Current.Name=="Standard Calculator");
         foreach(string id in buttons) {
             AutomationElement b=Find(root,id);
+            stage="button-"+id;
             Require(b.Current.ControlType==ControlType.Button && b.Current.IsEnabled && !b.Current.IsOffscreen);
             object pattern;
             Require(b.TryGetCurrentPattern(InvokePattern.Pattern,out pattern));
@@ -72,7 +83,10 @@ class CalcUI {
         }
         AutomationElement result=Find(root,"CalculatorResults");
         string state=Normalize(result.Current.Name,Find(root,"CalculatorExpression").Current.Name);
-        Require(Identity()==generation);
+        string second=Identity();
+        stage="changed-identity";
+        Require(second==generation);
+        stage="runtime-id";
         return generation+"-"+String.Join(".",result.GetRuntimeId())+"|"+state;
     }
     static bool Match(string current,string expected,string button) {
@@ -95,12 +109,15 @@ class CalcUI {
             if(args.Length==3) Console.WriteLine(Read("",out action));
             else {
                 string current=Read(args[3],out action);
+                stage="stale-control";
                 Require(action!=null && Match(current,args[4],args[3]));
+                stage="before-invoke";
                 Require(GetForegroundWindow()==hwnd && IsWindowEnabled(hwnd) && GetLastActivePopup(hwnd)==hwnd);
+                stage="invoke";
                 action.Invoke();
                 Console.WriteLine("sent");
             }
             return 0;
-        } catch(Exception) { Console.Error.WriteLine("Calculator identity, controls or state unavailable."); return 1; }
+        } catch(Exception) { Console.Error.WriteLine("STARK_CALC:"+stage); return 1; }
     }
 }

@@ -7,6 +7,35 @@ from calculator_controls import ALLOWED, State
 from local_assistant import AssistantError
 
 
+def diagnostic(raw):
+    """Allow only fixed helper stages; never echo raw window/UI content."""
+    stages = {
+        "arguments": "Invalid native helper arguments.",
+        "foreground": "Calculator is not focused, enabled and unobstructed.",
+        "owner": "Calculator window owner changed.",
+        "process": "Calculator executable identity could not be verified.",
+        "automation-root": "Windows accessibility root unavailable.",
+        "modal": "A nested Calculator window or dialog is present.",
+        "mode": "Calculator is not in recognized Standard mode.",
+        "display-format": "Calculator display format is not supported.",
+        "expression-format": "Calculator expression format is not supported.",
+        "changed-identity": "Calculator identity changed during observation.",
+        "runtime-id": "Calculator accessibility identity unavailable.",
+        "stale-control": "Calculator state changed before input.",
+        "before-invoke": "Calculator focus changed before input.",
+        "invoke": "Calculator button invocation was not confirmed.",
+    }
+    if raw.startswith("STARK_CALC:"):
+        stage=raw[len("STARK_CALC:"):].strip()
+        if stage in stages:
+            return stages[stage]
+        if stage.startswith("control-") and stage[8:] in ALLOWED | {"Header","CalculatorResults","CalculatorExpression"}:
+            return "Calculator accessibility control missing or ambiguous: "+stage[8:]+"."
+        if stage.startswith("button-") and stage[7:] in ALLOWED:
+            return "Calculator button unavailable: "+stage[7:]+"."
+    return "Calculator state unverified. Inspect before retrying."
+
+
 class NativeCalculator:
     def __init__(self,target,stop):
         if target.title!="calculator" or min(target.pid,target.handle)<=0:
@@ -20,14 +49,16 @@ class NativeCalculator:
             raise AssistantError("Stopped or missing local Calculator helper.")
         cmd = [str(path),str(target.handle),str(target.pid),str(target.hosted_pid or target.pid),*args]
         with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW) as proc:
+                              stderr=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW) as proc:
             deadline = time.monotonic()+3
             while proc.poll() is None:
                 if self.stop.wait(.02) or time.monotonic()>=deadline:
                     proc.kill()
                     raise AssistantError("Calculator request interrupted. Do not replay.")
-            if proc.returncode or self.stop.is_set():
-                raise AssistantError("Calculator state unverified. Inspect before retrying.")
+            if self.stop.is_set():
+                raise AssistantError("Calculator request stopped. Inspect before retrying.")
+            if proc.returncode:
+                raise AssistantError(diagnostic(proc.stderr.read(256).decode("ascii",errors="replace")))
             return proc.stdout.read(512).decode("ascii").strip()
 
     def observe(self,target):
