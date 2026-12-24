@@ -63,12 +63,13 @@ class RuntimeTests(unittest.TestCase):
         finish, cancel = threading.Event(), threading.Event()
         finish.set()
         with patch.dict("sys.modules",sounddevice=sound,numpy=numpy), patch.dict(
-            "os.environ",LOCAL_ASSISTANT_WHISPER_MODEL="."):
+            "os.environ",LOCAL_ASSISTANT_WHISPER_MODEL="."), patch("voice.time.monotonic", side_effect=[0, .5, .5]):
             self.assertEqual(transcribe(finish,cancel,1),"hello")
             cancel.set()
             self.assertEqual(transcribe(finish,cancel,1),"")
         model.assert_called_once()
-        self.assertEqual(sound.stop.call_count,2)
+        self.assertEqual(sound.stop.call_count,1)
+        sound.rec.assert_called_once()
 
 
 class AppTests(unittest.TestCase):

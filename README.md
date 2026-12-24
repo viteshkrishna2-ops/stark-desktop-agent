@@ -386,3 +386,34 @@ No speed or success advantage is claimed. Use the task set and protocol above, r
 per-task results, medians and variability, and note differences in model, hardware, and
 approval workflow. Test only benign tasks in disposable applications and do not disable
 the approval gate for the comparison.
+
+
+## Improve local voice recognition
+
+The built-in Windows dictation engine is a fallback and can misrecognize accents.
+For an optional accuracy-focused offline backend, use the
+[SYSTRAN/Whisper Small multilingual CTranslate2 model](https://huggingface.co/Systran/faster-whisper-small).
+Its model files total about 486 MB, plus Python dependencies. Download the
+model deliberately during setup; Stark never downloads model files at runtime.
+
+Install the optional `faster-whisper`, `numpy`, and `sounddevice` packages
+in the Python environment used by `Start-Stark-Unified.cmd`. Place the model
+files (including `config.json`, `model.bin`, `tokenizer.json`) under
+`%LOCALAPPDATA%/Stark/models/whisper-small`, or set
+`LOCAL_ASSISTANT_WHISPER_MODEL` to an existing local model directory.
+A complete default directory enables Whisper automatically; otherwise Windows
+speech remains the fallback. An explicitly configured incomplete model fails
+closed. Set `LOCAL_ASSISTANT_WHISPER_LANGUAGE=en` for English commands (default),
+`te` for Telugu, or `auto` for language detection with a multilingual model.
+
+Whisper uses CPU INT8, a four-beam decode, silence filtering and no previous-task
+conditioning, with rejection of low-confidence segments. This may improve short
+spoken commands at a small latency cost; actual accuracy depends on the
+speaker, microphone, model and hardware and must be tested with that user.
+No audio leaves the machine. Microphone activation still requires deliberate
+user consent. Cancel discards the whole transcription, not a partial command.
+
+Verification for this source change: 10 new mocked speech-backend tests, the
+existing audio-cancel test, and the rest of the platform-independent suite.
+Actual Windows microphone accuracy and inference latency must be verified on
+the target machine after setup.
