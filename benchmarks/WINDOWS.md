@@ -55,7 +55,7 @@ weights stayed resident. There is no convincing RAM improvement. The CPU reducti
 mostly reflects skipped inference, including the early limit refusal.
 
 Run `python benchmark.py --vision-only` and then `python benchmark.py` in the prepared
-virtual environment. Raw traces are omitted from this clean public snapshot; regenerate them with the commands above.
+virtual environment. Raw traces are omitted; regenerate with the commands above.
 Human review time and OS input are excluded.
 
 ## What remains unverified
@@ -73,9 +73,9 @@ microphone quality, offline behavior with networking physically disconnected, an
 installation on a clean second PC remain untested. The coarse visual check does
 not prove that the previous action achieved its goal.
 
-## Verified editing worktree on Windows
+## Verified editing worktree on Windows test computer
 
-Run python benchmark.py --extended for the editing traces.
+Run python benchmark.py --extended for fresh traces.
 The five original tasks completed exactly 15/15 times. Seven additional
 author-designed cases completed 18/21 times. E7 requested a change in a
 two-word buffer with duplicate words and failed closed three times. Overall
@@ -87,7 +87,7 @@ blind evaluation nor evidence of vision or Skydive performance.
 
 ## Navigation preview
 
-Run python benchmark_navigation.py from the branch root for local results.
+Run python benchmark_navigation.py from the branch root for fresh results.
 Six scripted scenarios each ran 100 times with an in-memory desktop, including
 multiline input, a window switch, a delayed edit confirmation and an unchanged
 edit requiring a new review. First-review timing includes parsing and preparation.

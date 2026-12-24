@@ -9,6 +9,7 @@ from voice import transcribe, windows_speech
 from runtime import check_model, start_server
 from navigation import Desktop
 from workflow import Workflow, parse
+from scope import Grant, check_steps, SECONDS
 from dictation import dictation_step, TASK_LIMIT
 from editor import observe, verify_result, capture_editor
 import re
@@ -35,6 +36,8 @@ from local_assistant import (
 )
 
 
+PRACTICE_TASK = ('Open browser then type "Shopping list" then click Preview then scroll down '
+                 'then open Guide tab then type "Milk" then switch to Notes tab then scroll up')
 MODEL_TIMEOUT_DEFAULT_SECONDS = 120
 MODEL_TIMEOUT_MAX_SECONDS = 900
 RECORDING_SECONDS = 15
@@ -43,6 +46,7 @@ RECORDING_SECONDS = 15
 class DesktopAssistant:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
+        self.practice = "--practice" in sys.argv
         self.disposable = "--disposable" in sys.argv
         self.root.title("Stark - Workflow Test" if self.disposable else "Stark")
         self.root.minsize(520, 495)
@@ -57,15 +61,22 @@ class DesktopAssistant:
         self.execution_active = False
         self.request_id = 0
         self.editor = self.last_edit = None
-        self.workflow = None
+        self.workflow = self.grant = None
         self.plan = ActionPlan()
         self.screen_size = (0, 0)
         self.target_hwnd: int | None = None
         self.target_title = ""
         self._build_ui()
+        if self.practice:
+            self.root.title("Stark - Browser Preview")
+            self.task.insert("1.0", PRACTICE_TASK)
+            self.capture_button.configure(text="Review next step")
+            self.voice_button.configure(state="disabled")
+            self.status.set("Private Edge practice. Dry run is on. Review browser launch first.")
         self.assistant_hwnd = int(root.winfo_id())
         self.root.after(100, self._poll_messages)
-        self.diagnostics()
+        if not self.practice:
+            self.diagnostics()
 
     def _build_ui(self):
         bg, card, fg, muted, mint = "#10171f", "#1b2835", "#edf5fa", "#adc1ce", "#63e3be"
@@ -105,8 +116,8 @@ class DesktopAssistant:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         options = dict(bg=card,fg=fg,insertbackground=mint,relief="flat",
                        wrap="word",padx=12,pady=10,width=54,selectbackground="#34516b")
-        ttk.Label(body,text="Try Open Notepad and type hello then open Calculator",foreground=muted).pack(anchor="w",pady=(12,5))
-        ttk.Label(body, text="Workflows read Notepad text locally. Each step needs approval.",
+        ttk.Label(body,text="Private Edge practice | Notes and Guide" if self.practice else "Try Open Notepad and type hello then open Calculator",foreground=muted).pack(anchor="w",pady=(12,5))
+        ttk.Label(body, text="Approve the browser first. Then review one step or the remaining task." if self.practice else "Local Notepad readback. Optional task review for private practice tabs.",
                   foreground=muted).pack(anchor="w")
         self.task = tk.Text(body,height=3,**options)
         self.task.pack(fill="x")
@@ -125,7 +136,10 @@ class DesktopAssistant:
             else:
                 settings.pack(fill="x",after=row,pady=4)
 
-        ttk.Button(row,text="Settings",command=toggle).pack(side="right")
+        if not self.practice:
+            ttk.Button(row,text="Settings",command=toggle).pack(side="right")
+        else:
+            self.voice_button.pack_forget()
         settings.columnconfigure(1,weight=1)
         for i,(key,label,value) in enumerate([
             ("endpoint","Loopback URL","http://localhost:11434"),
@@ -146,7 +160,8 @@ class DesktopAssistant:
                                     variable=self.dry_run,command=self.change_mode)
         self.mode.pack(side="left")
         self.scope = ttk.Checkbutton(safety,text="Crop to active window",variable=self.crop)
-        self.scope.pack(side="left",padx=10)
+        if not self.practice:
+            self.scope.pack(side="left",padx=10)
         self.progress_text = tk.StringVar(value=f"0 / {TASK_LIMIT} steps")
         ttk.Label(safety,textvariable=self.progress_text,foreground=muted).pack(side="right")
         self.progress = ttk.Progressbar(body,maximum=TASK_LIMIT)
@@ -164,6 +179,7 @@ class DesktopAssistant:
         self.approve_button.pack(side="left")
         self.reject_button = ttk.Button(controls,text="Reject",command=self.reject_action,state="disabled")
         self.reject_button.pack(side="left",padx=6)
+        self.scope_button = ttk.Button(controls, text="Review practice task", command=self._review_scope)
         ttk.Button(controls,text="New task",command=self.reset_task).pack(side="right")
         self.log = tk.Text(body,height=4,state="disabled",**options)
         self.log.pack(fill="both",expand=True)
@@ -206,23 +222,28 @@ class DesktopAssistant:
 
     def change_mode(self):
         if self.locked or (not self.dry_run.get() and not messagebox.askyesno(
-                "Enable desktop input-", "Each approved step can change the active app. Enable live mode-")):
+                "Enable live mode?", "Allow reviewed actions in private offline Edge practice tabs?"
+                if getattr(self, "practice", False) else "Each approved step can change the active app. Enable live mode?")):
             self.dry_run.set(True)
         self.approve_button.configure(text="Simulate step" if self.dry_run.get() else "Approve this action")
         self.status.set("Dry run - No input" if self.dry_run.get() else "Live - Each approval sends input")
 
     def reset_task(self):
+        if hasattr(self, 'new_task'):
+            return self.new_task()
         if self.execution_active:
             return
         self.stop()
         self.editor = self.last_edit = None
-        self.workflow = None
+        self.workflow = self.grant = None
         self.plan = ActionPlan()
         self.task.delete("1.0","end")
         self.log.configure(state="normal")
         self.log.delete("1.0","end")
         self.log.configure(state="disabled")
         self._set_busy(False)
+        if getattr(self, "practice", False):
+            self.task.insert("1.0", PRACTICE_TASK)
 
     def close(self):
         self.stop()
@@ -235,7 +256,8 @@ class DesktopAssistant:
         for item in (self.task,self.capture_button,self.scope,self.endpoint,self.model,self.timeout):
             item.configure(state=state)
         self.mode.configure(state="disabled" if self.locked else state)
-        self.voice_button.configure(state=state if self.voice_cancel.is_set() else "normal")
+        self.voice_button.configure(state="disabled" if getattr(self, "practice", False)
+                                    else state if self.voice_cancel.is_set() else "normal")
         if self.workflow is None:
             self.progress.configure(maximum=TASK_LIMIT)
         self.progress["value"] = self.plan.action_count
@@ -267,7 +289,9 @@ class DesktopAssistant:
         self.simulating = self.locked or self.dry_run.get()
         self.use_crop = self.crop.get()
         if task != self.plan.task:
-            self.workflow = None
+            if self.workflow:
+                self.workflow.close_browser()
+            self.workflow = self.grant = None
             self.last_edit = None
         self.plan.set_task(task)
         if self.plan.action_count >= TASK_LIMIT:
@@ -285,7 +309,16 @@ class DesktopAssistant:
         self.approve_button.configure(state="disabled")
         self.reject_button.configure(state="disabled")
         try:
-            if parse(task):
+            if getattr(self, "reviewed_task", task) != task:
+                raise AssistantError("Task changed. Reopen the launcher to review the new goal.")
+            steps = parse(task)
+            if hasattr(self, "reviewed_task") and not steps:
+                raise AssistantError("This launcher cannot capture the screen.")
+            if getattr(self, "practice", False):
+                from scope import BROWSER_KINDS
+                if not steps or any(step.kind not in BROWSER_KINDS for step in steps):
+                    raise AssistantError("Browser preview accepts only offline practice-page tasks.")
+            if steps:
                 if self.workflow is None:
                     self.workflow = Workflow(task)
                 self._workflow_step(False)
@@ -440,12 +473,40 @@ class DesktopAssistant:
         self.approve_button.configure(state="normal")
         self.reject_button.configure(state="normal")
 
+    def _review_scope(self):
+        flow = self.workflow
+        if (not flow or not flow.review or self.execution_active or not self.review_ready
+                or self.locked or self.simulating or self.dry_run.get() or self.stop_event.is_set()):
+            return
+        try:
+            snapshot = (flow.steps, flow.index, flow.review, flow.browser)
+            check_steps(flow.steps[flow.index:])
+            labels = "\n".join(f"{i}. {s.label()}" for i, s in enumerate(flow.steps[flow.index:], 1))
+            summary = ("Only this private Edge session. Offline Notes and Guide only.\n"
+                       f"{len(flow.steps)-flow.index} steps, {SECONDS} seconds, one run. Stop cancels.\n"
+                       "No other pages, desktop input, submissions or saving.\n\n" + labels)
+            if not messagebox.askyesno("Approve this practice task?", summary,
+                                       parent=self.root, default="no"):
+                return
+            if (flow is not self.workflow or self.stop_event.is_set() or self.dry_run.get()
+                    or self.locked or self.simulating
+                    or snapshot != (flow.steps, flow.index, flow.review, flow.browser)):
+                return
+            self.grant = Grant.issue(flow, self.stop_event)
+            self._workflow_step(True)
+        except AssistantError as error:
+            self.status.set(str(error))
+
     def _workflow_step(self, approving):
         flow = self.workflow
         if self.execution_active or (approving and not flow.review):
             return
         request, stop = self.request_id, self.stop_event
+        self.step_started = time.perf_counter()
         dry = self.locked or self.simulating or self.dry_run.get()
+        grant = getattr(self, "grant", None)
+        if hasattr(self, "scope_button"):
+            self.scope_button.pack_forget()
         self.review_ready = False
         self.execution_active = True
         self._set_busy(True)
@@ -464,7 +525,17 @@ class DesktopAssistant:
             try:
                 desktop = Desktop()
                 desktop.disposable = getattr(self, "disposable", False)
-                if approving:
+                if approving and grant and not dry:
+                    if grant.owner is not flow:
+                        raise AssistantError("Task already changed.")
+                    while grant.authorized():
+                        grant.run_one()
+                        self.messages.put(("practice_progress", (request, flow.index, len(flow.steps))))
+                        if flow.current is None or stop.wait(0.35):
+                            break
+                    if flow.current is not None:
+                        raise AssistantError("Task approval ended. Review the current page.")
+                elif approving:
                     flow.approve(desktop, stop, dry)
                 elif not stop.wait(0.2):
                     flow.prepare(desktop, stop)
@@ -475,6 +546,7 @@ class DesktopAssistant:
 
     def _workflow_result(self, payload):
         request, flow, approving, dry, error = payload
+        self.grant = None
         self.execution_active = False
         if request != self.request_id or self.stop_event.is_set():
             self._set_busy(False)
@@ -482,8 +554,24 @@ class DesktopAssistant:
         self._restore_window()
         self._set_busy(False)
         if getattr(self, "disposable", False) and sys.stdout:
-            print("Verified steps", flow.index, "of", len(flow.steps),
-                  "target", flow.window, "error", error, flush=True)
+            print("Review result", flow.index, "of", len(flow.steps),
+                  "approved", approving, "dry", dry, "error", error,
+                  "seconds", round(time.perf_counter()-self.step_started,3), flush=True)
+            if approving and not dry and not error and flow.window:
+                try:
+                    probe = Desktop()
+                    target = flow.window
+                    if not probe.same_window(target) or probe.foreground() != target.handle:
+                        raise AssistantError("Foreground verification failed.")
+                    if target.title == "notepad" and target.document:
+                        document = probe.read(target)
+                        print("Fresh disposable check: blank", document.text == "",
+                              "exact Stark test", document.text == "Stark test",
+                              "caret", document.start, document.end, flush=True)
+                    elif target.title == "calculator":
+                        print("Fresh Calculator foreground confirmed", target.pid, target.hosted_pid, flush=True)
+                except Exception as exc:
+                    print("Additional check unavailable", str(exc), flush=True)
         total = len(flow.steps)
         self.progress.configure(maximum=total)
         self.progress["value"] = flow.index
@@ -494,7 +582,7 @@ class DesktopAssistant:
                               else "Paused. Inspect the target, then Capture & propose to recheck.")
         elif dry and approving:
             self.proposal.set("Simulation only. No action executed.")
-            self.status.set("Disable Dry run and propose again to begin live review.")
+            self.status.set("To run live, uncheck Dry run, confirm, then review the next step.")
         elif flow.current is None:
             self.proposal.set("All steps verified.")
             self.status.set("Choose New task to run again.")
@@ -502,7 +590,11 @@ class DesktopAssistant:
             self._set_busy(True)
             self.progress_text.set(f"{flow.index} / {total} verified")
             self.progress["value"] = flow.index
-            self.status.set(f"Review step {flow.index+1} of {total}. No automatic input.")
+            if dry:
+                self.status.set(f"Preview {flow.index+1} of {total}. To run live, press Stop, then uncheck Dry run."
+                                if not self.locked else "Simulation only. Live actions are disabled.")
+            else:
+                self.status.set(f"Review step {flow.index+1} of {total}. No automatic input.")
             details = flow.current.label()
             if flow.current.kind == "launch":
                 details += f" ({flow.review[1][0]})"
@@ -516,6 +608,13 @@ class DesktopAssistant:
                 if (self.workflow is flow and request == self.request_id and flow.review
                         and not self.stop_event.is_set() and not self.execution_active):
                     self.review_ready = True
+                    if (not dry and flow.index == 1 and flow.steps[0].kind == "browser"
+                            and hasattr(self, "scope_button")):
+                        try:
+                            check_steps(flow.steps[1:])
+                            self.scope_button.pack(side="left")
+                        except AssistantError:
+                            pass
                     self.approve_button.configure(state="normal")
             self.root.after(700, ready)
             self.reject_button.configure(state="normal")
@@ -618,7 +717,13 @@ class DesktopAssistant:
 
     def stop(self) -> None:
         self.stop_event.set()
-        self.workflow = None
+        if getattr(self, "grant", None):
+            self.grant.revoked = True
+        if getattr(self, "workflow", None):
+            self.workflow.close_browser()
+        if hasattr(self, "scope_button"):
+            self.scope_button.pack_forget()
+        self.workflow = self.grant = None
         self.frame = self.editor = None
         self.request_id += 1
         self.plan.clear()
@@ -676,6 +781,13 @@ class DesktopAssistant:
                     and payload[0] == self.request_id
                 ):
                     self._restore_window()
+                if kind == "practice_progress":
+                    request, count, total = payload
+                    if request == self.request_id:
+                        self.progress["value"] = count
+                        self.progress_text.set(f"{count} / {total} verified")
+                        self.status.set("Private practice task running. Stop cancels.")
+                    continue
                 if kind == "workflow":
                     self._workflow_result(payload)
                     continue

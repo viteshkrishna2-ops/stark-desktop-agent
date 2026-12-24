@@ -1,7 +1,183 @@
-# Stark — free local desktop assistant (Windows prototype)
+# Stark for Windows | Local preview
 
-Stark is a floating, local-first Tkinter assistant. Capture is explicit, dry run is
-the default, and a live step requires individual approval. This is a Windows prototype.
+**Start here.** Double-click **Start-Stark-Unified.cmd** in this folder.
+Keep one copy open so it can register both shortcuts. The console can be
+minimized. The review panel shows which shortcuts Windows accepted.
+
+- **Ctrl+Shift+J** brings the overlay forward. **Ctrl+Shift+K** requests Stop
+  even while another app has focus. **Esc** stops when Stark has focus.
+  If a shortcut is unavailable, use Alt+Tab and the visible Stop button.
+  Topmost windows are intended for the normal Windows desktop, including
+  borderless apps. Exclusive full-screen and protected desktops can block
+  them. No shortcuts bypass Windows security.
+- **Plan** or Enter shows the proposed scope. **Run reviewed task** executes
+  eligible desktop tasks once with fresh checks and a 90-second limit.
+  Check both the request and scope. **Continue to review** opens the
+  step-by-step alternative in preview mode. Stop cannot undo completed
+  actions. An in-flight operation may finish. Inspect an uncertain result
+  before retrying. Use **New task** to return to the launcher.
+- **Speak and run** asks to use the microphone for one task. Say **Open Calculator**
+  and press **Finish**. Check the transcript. Simple Calculator, Notepad and
+  Character Map launches start after two seconds. Stop or edit to cancel.
+  Multi-step window tasks still require the explicit **Stark run ... confirm**
+  phrase. **Dictate** only fills the task field for editing. No background
+  listening is enabled. Use Stop or its keyboard shortcut after recording.
+
+## Tasks to try
+
+**Open Notepad and type "Stark test" then open Calculator**
+Choose Run reviewed task. Stark launches a fresh blank test document,
+verifies the editor and typed text, then checks Calculator. It creates an
+empty marker file under build. The text is left unsaved. Windows may
+retain unsaved tabs. The one-review mode accepts one short, non-sensitive
+quoted note and at most one launch of each supported app.
+
+**Open Character Map then minimize it then restore it**
+Window management supports Character Map, Calculator and a disposable
+Notepad window. Up to seven explicit launch, minimize, maximize, restore
+or focus operations are allowed. Only verified targets from this run are
+eligible. An app can reuse a window. Check the proposed scope. Character Map
+and window resizing have been tested with simulated targets only.
+
+**Find "Weekdays" across https://pages.invalid/index https://pages.invalid/library**
+Choose Continue to review. Keep online off for these fixtures. Turn off
+Plan only, choose Run lookup and check the list. One approval covers up
+to four exact pages in order, stopping at the first match or after 90
+seconds. For a public page use an exact HTTPS URL with a path or final slash,
+no query, and explicitly enable online access. Only use trusted public
+reading pages. Plan only still requests the first page after approval.
+No account access, external form submission or file download is supported.
+
+**Expand Southbound then open garden and type "fern" in the plant filter https://pages.invalid/rail https://pages.invalid/garden**
+This offline example uses local Ollama. Start it from the launcher if needed.
+Choose Continue to review, turn off Plan only, review pages and approve
+individual actions. Model suggestions can be wrong. Only exact eligible
+lookups and bounded scrolling have group approval in the static reader.
+
+## Setup
+
+The configured Windows workspace uses the existing virtual environment,
+Edge, Playwright and local Ollama with qwen2.5vl:3b. A fresh setup needs
+a .venv with requirements-browser.txt and build-speech.cmd for the Windows
+speech helper. A local Whisper folder can also be configured below. There is
+no paid model or cloud speech dependency. The optional **Install-UnifiedShortcut.ps1**
+creates a per-user shortcut to this folder and does not replace existing links.
+Earlier shortcuts point to separate builds.
+
+For a local lookup without Ollama, try **Find "Southbound" on https://pages.invalid/rail**.
+Stark samples the first 300 headings, paragraphs, list items, table rows, definitions,
+summaries and captions per reviewed page, up to 360 characters each. It displays up
+to three matching lines with the URL. A miss is inconclusive. In step mode each additional page
+requires its own approval. The static reader strips styling and scripts, so results
+can differ from the original site.
+
+To review a browser result for a new local note, try this one-line task:
+
+    Find "Weekdays" across https://pages.invalid/index https://pages.invalid/library then copy it into a new Notepad document
+
+Keep online off for this example. Turn off Plan only and choose Run lookup.
+After checking the URL and exact line, choose Run transfer. One confirmation
+covers opening one blank Notepad test document and typing only that line within
+45 seconds. Stop cancels the remaining work. Approve step retains individual
+review. Reject any private or suspicious text.
+Stop cancels remaining work. Nothing is submitted or saved by Stark. Windows
+Notepad may retain unsaved tabs. A blank marker file remains in build.
+
+This path accepts one distinct short ASCII result on the first matching page.
+It normalizes whitespace and refuses ambiguous, risky or unsupported lines.
+Filters cannot identify every private detail. Page content is never parsed as a
+command. The source must stay unchanged and the review expires after two
+minutes. A partial or uncertain desktop action requires manual inspection.
+The hidden launcher check uses real offline Edge and an in-memory editor.
+
+For an interactive test use **Start-Stark-Unified.cmd --disposable**. It prepares
+a Notepad and Calculator task. Use Run reviewed task or Continue to review.
+For individual approvals, uncheck Dry run and confirm
+live mode before selecting Review next step. If already reviewing a simulation,
+press Stop first. Check and approve each action. The test creates an empty
+Stark-blank-*.txt under build for document identity. It does not save typed text.
+Console timings run from each approval to its result, excluding human review.
+
+Start-Stark-Unified.cmd --check uses hidden windows, a simulated desktop,
+mock voice and consent, installed local Ollama and headless offline Edge.
+Run benchmark_unified.py for six desktop planning cases without execution.
+The older launchers below retain independent behavior.
+
+
+## Model-driven web planner (local development)
+
+Run Start-Stark-Web.cmd in stark-web-planner. Use requirements-browser.txt
+and the installed Edge and Ollama qwen2.5vl:3b. This worktree can reuse the
+sibling stark-browser/build/browser_deps installation. Start local Ollama
+only if the server is not running. No paid API or cloud inference is used.
+
+The prefilled task uses two local HTML fixtures. Review pages asks for initial
+permission to launch a temporary private context and read the first page.
+Plan only prevents executing the suggested controls. To test the full example
+turn Plan only off before Review pages. Inspect the URL and approve each step.
+A verified action triggers another local planning pass. Replan discards old
+proposals and checks the page again. Stop disables online mode, revokes further
+actions and requests closure of the private context. A browser operation or
+model call already underway may take time to return. No personal browser profile
+is attached. The original practice and desktop launchers remain separate.
+
+Optional online mode was tested on the Python.org home and Downloads pages only. Supply
+one to four trusted public HTTPS page URLs, including a path or trailing slash.
+The first address is opened after review. Other approved pages are available
+as individually reviewed new tabs. Do not enter private data or use sign-in,
+transactional or action-triggering links. The host receives a GET request
+when a page is fetched. Redirects, query strings, scripts, styles, subresources,
+form submissions, downloads and popups are blocked or unsupported. Static
+content can differ from a regular session. Unsupported actions require a
+separate manual decision outside this tool. No real account actions are supported.
+
+The model sees a limited text extract, completed steps and locally generated
+choices. It can suggest opening an approved link, selecting an existing managed
+tab, expanding a details section, scrolling, or filling an empty standalone
+search control with one quoted literal from the user. No submission is sent.
+All browser actions are rechecked against the current page. In addition to exact read-only lookups, optional
+group approval is available for up to three fixed 500-pixel scrolls in the same direction
+on the same tab within 30 seconds. It cannot extend to model-proposed clicks
+or typing. Sessions expire after ten minutes or 12 attempts. Model completion
+is advisory. Check the result before relying on it.
+
+See benchmarks/WEB.md for local evaluation and limitations.
+
+## Local browser preview
+
+For a prefilled, browser-only demonstration run Start-Browser-Preview.cmd.
+Uncheck Dry run and confirm, choose Review next step, then approve the private
+Edge launch. Choose Review practice task to inspect the remaining seven actions
+and confirm once, or approve individually. Stop ends the private session.
+No local model, microphone or desktop screenshots are used for this demo.
+Run check_browser_ui.py for a hidden Tk integration check with simulated
+confirmation answers and headless Edge. For mixed workflows run Start-Stark.cmd in stark-browser. The Windows preview expects installed
+Edge in Program Files (x86) and Playwright from requirements-browser.txt.
+The development copy can also load Playwright from build/browser_deps.
+The private practice session uses a new temporary browser context with offline
+routing to two local pages. No personal browser tabs, external sites, accounts,
+submissions, credentials, downloads or saved notes are supported.
+
+Example request:
+
+    Open browser then type "Shopping list" then click Preview then scroll down then open Guide tab then type "Milk" then switch to Notes tab then scroll up
+
+Dry run is default. In live mode separately approve launching the isolated
+browser. Review each operation individually, or choose Review practice task
+after browser launch to inspect a single-use list in a native dialog. No is
+the default. Only Notes and Guide operations are eligible, up to eight steps
+within 90 seconds. Approved text choices are Hello, Local test, Shopping list,
+Milk and Bread. Other text needs individual review. Stop revokes remaining
+operations and closes the private browser. An action already underway might
+finish. Reject, New task or changing the request can also close that session.
+After an error, inspect the state before retrying. No desktop operations,
+arbitrary URL, model output or page instructions can use a practice grant.
+Mixed workflows such as Open browser then open Calculator then switch to Notes tab
+remain per-step only. Cross-app focus and visible Edge need further live testing.
+
+Run python check_browser.py to exercise only a fresh headless practice context.
+It tests the execution engine with a synthetic test grant. It never interacts
+with a personal browser session or desktop approval dialog.
 
 ## Navigation preview
 
@@ -34,8 +210,8 @@ task to avoid duplicate launches. No arbitrary launch arguments are accepted.
 
 This is a constrained grammar. Calculator supports launch and switching only.
 Other free-form requests retain the older vision path described below and may
-capture the display. The live test confirmed the Notepad edit and Calculator launch. The updated
-Calculator identity check was verified separately against the running window. Windows versions that use an unsupported app host may fail identity
+capture the display. The new workflow has only been tested with simulated
+actions. Windows versions that use an unsupported app host may fail identity
 checks. The installed runtime and the sibling virtual environment are required.
 
 ## Verified editing branch

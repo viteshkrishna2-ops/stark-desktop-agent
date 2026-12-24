@@ -97,6 +97,8 @@ class Desktop(Windows):
     def resolve(self, app):
         from pathlib import Path
         files = {"notepad": "notepad.exe", "calculator": "calc.exe"}
+        if getattr(self,"window_only",False):
+            files["character map"] = "charmap.exe"
         if app not in files:
             raise AssistantError("Unsupported application.")
         folder = c.create_unicode_buffer(32768)
@@ -124,7 +126,9 @@ class Desktop(Windows):
                 argv.append(blank.name)
         if stop.is_set():
             raise AssistantError("Launch cancelled.")
-        subprocess.Popen(argv, shell=False, cwd=proof[0].parent)
+        process = subprocess.Popen(argv, shell=False, cwd=proof[0].parent)
+        if app=="character map":
+            self.character_process = process
 
     def matches_document(self, target):
         if not target.document:
@@ -176,6 +180,11 @@ class Desktop(Windows):
             image = Path(buf.value)
         finally:
             kernel.CloseHandle(w.HANDLE(process))
+        launched = getattr(self,"character_process",None)
+        if (launched and pid.value==launched.pid and launched.poll() is None
+                and image==self.resolve("character map")[0] and name.value=="#32770"
+                and not api.GetWindow(hwnd,4)):
+            return Target("character map",handle,pid.value,name.value)
         if (name.value == "ApplicationFrameWindow"
                 and image == self.resolve("calculator")[0].with_name("ApplicationFrameHost.exe")):
             child_pid = self._calculator_child(handle)
@@ -243,8 +252,10 @@ class Desktop(Windows):
     def send(self, target, proof, action, stop):
         import pyautogui
         from local_assistant import validate_action, execute_desktop_action
+        from editor import verify_result
+        expected = proof
         def focused():
-            return (not stop.is_set() and self.read(target).handle == proof.handle
+            return (not stop.is_set() and self.read(target) == expected
                     and not any(self.api.GetAsyncKeyState(k) & 32768 for k in (16,17,18,27,91,92)))
         checked = validate_action(action, 1, 1)
         if checked["type"] != "text" and checked != {"type":"key","key":"enter"}:
@@ -252,4 +263,14 @@ class Desktop(Windows):
         if self.read(target) != proof or not focused():
             raise AssistantError("Focus, document or modifier keys changed.")
         pyautogui.FAILSAFE = True
-        execute_desktop_action(checked, pyautogui, stop, check_focus=focused)
+        if checked["type"] == "key":
+            execute_desktop_action(checked, pyautogui, stop, check_focus=focused)
+            return
+        # Windows processes queued keystrokes asynchronously. Never send a suffix
+        # until the exact text, selection and control of the prefix are verified.
+        for offset in range(0,len(checked["text"]),8):
+            chunk = {"type":"text","text":checked["text"][offset:offset+8]}
+            after = expected.after(chunk)
+            execute_desktop_action(chunk,pyautogui,stop,check_focus=focused)
+            verify_result(lambda: self.read(target),after,stop)
+            expected = after

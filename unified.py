@@ -1,0 +1,363 @@
+"""One task field. Planning never grants execution authority."""
+from dataclasses import dataclass
+from itertools import permutations
+import queue
+import re
+import threading
+import tkinter as tk
+from tkinter import ttk
+
+from workflow import parse
+from calculator_controls import arithmetic
+from window_tasks import scope as window_scope, WindowReview
+from note_transfer import lookup_request
+from web_plan import AssistantError, Choice, View, choose, SENSITIVE, INJECTION, validate_url
+from runtime import start_server
+from task_run import eligible, spoken, run_task
+
+
+@dataclass(frozen=True)
+class Plan:
+    task: str
+    urls: tuple = ()
+    windows: tuple = ()
+
+    def summary(self):
+        if self.windows:
+            return "Allowed window actions (order reviewed per step)\n"+" / ".join(m.label for m in self.windows)
+        if self.urls:
+            return "Private browser review\n" + "\n".join(self.urls) + "\n" + self.task
+        return "\n".join(f"{i}. {s.label()}" for i, s in enumerate(parse(self.task), 1))
+
+
+def plan(goal, stop, port=11434, planner=choose):
+    goal = goal.strip()
+    if stop.is_set() or not goal or len(goal)>600 or not goal.isprintable():
+        raise AssistantError("Enter one short task on a single line.")
+    if SENSITIVE.search(goal) or INJECTION.search(goal):
+        raise AssistantError("Sensitive or consequential task. Use manual review outside this launcher.")
+    literals = re.findall(r'"([^"]*)"', goal)
+    plain = re.sub(r'"[^"]*"', ' ', goal)
+    if '"' in plain or re.search(r"\b(?:never|do not|don't|avoid|except|without|instead|unless|if|skip|not)\b", plain, re.I):
+        raise AssistantError("Use a positive, unconditional task with balanced quotes.")
+    urls = tuple(dict.fromkeys(validate_url(u) for u in re.findall(r'(?<!\S)https://\S+',plain)))
+    if urls:
+        if len(urls)<=4 and lookup_request(goal):
+            return Plan(goal,urls)
+        if len(urls)>4 or re.search(r'\b(?:calculator|notepad|desktop)\b',plain,re.I):
+            raise AssistantError("Review desktop and website tasks separately. Limit four pages.")
+        return Plan(goal, urls)
+    if '://' in plain:
+        raise AssistantError("Use exact space-separated HTTPS addresses ending in a path or slash.")
+    if arithmetic(goal) or (not literals and re.search(r"\bcalculator\b",goal,re.I)
+                            and re.search(r"\d|\b(?:add|subtract|multiply|divide|compute|calculate|plus|minus|times)\b",goal,re.I)):
+        raise AssistantError("Verified Calculator arithmetic needs a native control adapter. No app opened.")
+    if not literals:
+        windows = window_scope(goal)
+        if windows:
+            return Plan(goal,windows=windows)
+    try:
+        steps = parse(goal)
+        if any(s.kind in ("text","fill") and s.value not in literals for s in steps):
+            raise AssistantError("Quote the exact note text.")
+        if steps:
+            return Plan(goal)
+    except AssistantError:
+        pass
+    if not literals and re.search(r"\b(?:type|write|enter|put|containing|insert)\b",plain,re.I):
+        raise AssistantError("Quote the exact note text.")
+    apps = re.findall(r'\b(?:notepad|calculator)\b',plain.lower())
+    if (not apps or len(set(apps))!=len(apps) or len(literals)>1
+            or (literals and ('notepad' not in apps or not literals[0]))
+            or re.search(r'\b(?:switch|close|remove|replace|clear|run|browser|edge|chrome|terminal|powershell|cmd|file|folder|paste|append)\b',plain,re.I)):
+        raise AssistantError('Name Notepad or Calculator and quote any new note. For web tasks include an HTTPS URL.')
+    commands = ["Open "+a+(' and type "' + literals[0] + '"' if a=='notepad' and literals else '')
+                for a in apps]
+    choices = tuple(Choice("workflow", " then ".join(order)) for order in permutations(commands))
+    for c in choices:
+        parse(c.label)
+    view = View("desktop",0,(),"",0,0,"Only choose an exact complete match. Otherwise choose unsupported.",())
+    result = planner(goal,view,choices+(Choice("blocked","Unsupported or incomplete"),),(),stop,port)
+    if stop.is_set() or result not in choices:
+        raise AssistantError("No confirmed match. Try specifying the actions in order.")
+    return Plan(result.label)
+
+
+def review(root, proposal):
+    if proposal.windows:
+        return WindowReview(root,proposal.task)
+    if proposal.urls:
+        from web_app import Window
+        ui = Window(root)
+        ui.reviewed_request = (proposal.task,proposal.urls)
+        for field, value in ((ui.goal,proposal.task),(ui.urls,"\n".join(proposal.urls))):
+            field.delete("1.0","end")
+            field.insert("1.0",value)
+        ui.status.set("Check addresses. Enable online pages only for public sites. Plan only still loads the first page.")
+    else:
+        from app import DesktopAssistant
+        ui = DesktopAssistant(root)
+        ui.reviewed_task = proposal.task
+        ui.status.set("Preview only. For live actions, uncheck Dry run before reviewing the first step.")
+        ui.task.insert("1.0",proposal.task)
+        ui.capture_button.configure(text="Review next step")
+    return ui
+
+
+class Launcher:
+    def __init__(self, root):
+        self.root = root
+        self.events = queue.Queue()
+        self.cancel = threading.Event()
+        self.pending = None
+        root.title("Stark   /   Local assistant")
+        root.attributes("-topmost", True)
+        root.configure(bg="#15191e")
+        root.resizable(True,False)
+        self.panel = p = tk.Frame(root,bg="#15191e",padx=16,pady=13)
+        p.pack(fill="both",expand=True)
+        top = tk.Frame(p,bg=p["bg"])
+        top.pack(fill="x")
+        tk.Label(top,text="Stark",font=("Segoe UI Semibold",14),bg=p["bg"],fg="#ffffff").pack(side="left")
+        tk.Label(top,text="   LOCAL",font=("Segoe UI",9,"bold"),bg=p["bg"],fg="#78e5bf").pack(side="left")
+
+        def button(parent,label,command,bg="#30373e",fg="#f2f5fa"):
+            return tk.Button(parent,text=label,command=command,bg=bg,fg=fg,relief="flat",
+                             activebackground="#d2dbdf",activeforeground="#10161b",bd=0,
+                             cursor="hand2",padx=12,pady=6,font=("Segoe UI Semibold",10))
+        button(top,"Stop   Esc",self.stop,"#5b2e32","#ffc3c6").pack(side="right")
+        button(top,"Start Ollama",self.server,p["bg"],"#bbc6cd").pack(side="right",padx=6)
+        row = tk.Frame(p,bg="#252b32",padx=6,pady=6)
+        row.pack(fill="x",pady=(11,8))
+        self.goal = tk.StringVar()
+        self.goal.trace_add("write",lambda *_: self.stop())
+        self.entry = entry = tk.Entry(row,width=39,textvariable=self.goal,font=("Segoe UI",12),bg=row["bg"],
+                         fg="#ffffff",insertbackground="white",bd=0,relief="flat")
+        entry.pack(side="left",fill="x",expand=True,padx=8)
+        entry.bind("<Return>",lambda _:self.begin())
+        entry.focus_set()
+        self.voice = button(row,"Dictate",self.listen)
+        self.voice.pack(side="left",padx=5)
+        self.voice_run = button(row,"Speak and run",lambda:self.listen(True),"#8ee8cc","#0e211c")
+        self.voice_run.pack(side="left",padx=(0,5))
+        button(row,"Plan",self.begin).pack(side="left")
+        self.status = tk.StringVar(value="Say 'Open Calculator' with Speak and run, or type a task and press Enter.")
+        tk.Label(p,textvariable=self.status,wraplength=500,justify="left",bg=p["bg"],fg="#bfcad4",
+                 font=("Segoe UI",10)).pack(anchor="w")
+        self.restart = False
+        self.shortcuts = tk.StringVar(value="Esc stops the current task")
+        tk.Label(p,textvariable=self.shortcuts,bg=p["bg"],fg="#8d9ca9",
+                 font=("Segoe UI",9)).pack(anchor="w",pady=(5,0))
+        self.buttons = tk.Frame(p,bg=p["bg"])
+        self.buttons.pack(fill="x")
+        self.next = ttk.Button(self.buttons,text="Continue to review",state="disabled",command=self.accept)
+        self.run_button = button(self.buttons,"Run reviewed task",self.start_run,"#8ee8cc","#0e211c")
+        self.finish = None
+        root.bind("<Escape>",lambda _:self.stop())
+        root.protocol("WM_DELETE_WINDOW",self.close)
+        self.timer = root.after(60,self.poll)
+
+    def close(self):
+        self.stop()
+        self.root.destroy()
+
+    def stop(self):
+        self.cancel.set()
+        self.entry.configure(state="normal")
+        self.pending = None
+        self.next.configure(state="disabled")
+        self.next.pack_forget()
+        self.run_button.pack_forget()
+        self.finish = None
+        self.voice.configure(text="Dictate")
+        self.voice_run.configure(text="Speak and run")
+        self.status.set("Press Enter to plan. Nothing runs until you approve.")
+
+    def server(self):
+        self.stop()
+        try:
+            start_server()
+            self.status.set("Requested local Ollama. Wait for startup before planning.")
+        except Exception as exc:
+            self.status.set(str(exc))
+
+    def begin(self):
+        if getattr(self,"worker",None) and self.worker.is_alive():
+            self.status.set("Waiting for the local planner to finish.")
+            return
+        self.stop()
+        self.cancel = token = threading.Event()
+        goal = self.goal.get()
+        self.status.set("Planning locally...")
+        def work():
+            try:
+                result = plan(goal,token)
+            except Exception as exc:
+                result = str(exc)
+            self.events.put((token,result))
+        self.worker = threading.Thread(target=work,daemon=True)
+        self.worker.start()
+
+    def poll(self):
+        while not self.events.empty():
+            token,result = self.events.get_nowait()
+            if token is self.cancel and not token.is_set():
+                if isinstance(result,dict):
+                    self.status.set(result["message"])
+                    if result.get("final"):
+                        self.entry.configure(state="normal")
+                        self.entry.focus_set()
+                    continue
+                self.finish = None
+                self.voice.configure(text="Dictate")
+                self.voice_run.configure(text="Speak and run")
+                if isinstance(result,tuple):
+                    if result[0]:
+                        self.goal.set(result[0])
+                        if len(result)>1 and result[1]:
+                            self.queue_spoken(result[0])
+                        else:
+                            self.status.set("Check the transcript before planning.")
+                    else:
+                        self.status.set("No speech recognized.")
+                elif isinstance(result,Plan):
+                    self.pending = result
+                    self.next.pack(side="right",pady=(8,0))
+                    description = result.summary()
+                    if eligible(result):
+                        self.run_button.pack(side="left",pady=(8,0))
+                        description += "\nRun once within 90s. New blank Notepad only. No saving or sending."
+                    self.status.set(description)
+                    self.next.configure(state="normal")
+                else:
+                    self.status.set(result)
+        self.timer = self.root.after(60,self.poll)
+
+    def queue_spoken(self,text):
+        try:
+            proposal = spoken(text,Plan)
+        except AssistantError as exc:
+            self.status.set(str(exc))
+            return
+        if not proposal:
+            self.stop()
+            return
+        self.cancel = token = threading.Event()
+        self.pending = proposal
+        delay = 2 if len(proposal.summary().splitlines())==1 else 4
+        self.status.set(f"Starting in {delay}s. Stop to cancel.\n"+proposal.summary())
+        def launch():
+            if self.cancel is token and not token.is_set() and self.pending is proposal:
+                self.start_run()
+        self.root.after(delay*1000,launch)
+
+    def start_run(self):
+        proposal = self.pending
+        if not proposal or self.cancel.is_set() or not eligible(proposal):
+            return
+        self.stop()
+        self.cancel = token = threading.Event()
+        self.entry.configure(state="disabled")
+        self.status.set("Validating approved targets. Stop cancels remaining steps.")
+        def progress(message):
+            if getattr(self,"test_log",False) and "verified " in message and "Next:" not in message:
+                print(message,flush=True)
+            self.events.put((token,{"message":message}))
+        def execute():
+            try:
+                message = run_task(proposal,token,progress)
+            except Exception as exc:
+                message = "Paused. Inspect before retrying. "+str(exc)
+            if getattr(self,"test_log",False):
+                print("Disposable task:",message,flush=True)
+            self.events.put((token,{"message":message,"final":True}))
+        self.worker = threading.Thread(target=execute,daemon=True)
+        self.worker.start()
+
+    def listen(self,automatic=False):
+        from tkinter import messagebox
+        from voice import transcribe
+        if self.finish:
+            self.finish.set()
+            self.status.set("Transcribing locally...")
+            return
+        if getattr(self,"worker",None) and self.worker.is_alive():
+            self.status.set("Wait for the current operation to finish.")
+            return
+        self.stop()
+        prompt = ("Use the microphone locally for up to 15 seconds. Allow one spoken task for 90 seconds: "
+                  "open Calculator, Character Map or blank Notepad and manage only their windows "
+                  "(focus, minimize, maximize or restore). Up to seven actions. No typing or sites. "
+                  "Say 'Open Calculator'. Simple launches start after 2 seconds. Stop cancels."
+                  if automatic else "Replace this task with up to 15 seconds of local dictation?")
+        if not messagebox.askyesno("Voice Run" if automatic else "Use microphone?",prompt,
+                                   default="no",parent=self.root):
+            return
+        self.stop()
+        self.cancel = token = threading.Event()
+        self.finish = finish = threading.Event()
+        (self.voice_run if automatic else self.voice).configure(text="Finish")
+        self.status.set("Listening locally. Press Finish when done or Stop to discard.")
+        def record():
+            try:
+                result = (transcribe(finish,token,15),automatic)
+            except Exception as exc:
+                result = "Speech unavailable: " + str(exc)
+            self.events.put((token,result))
+        self.worker = threading.Thread(target=record,daemon=True)
+        self.worker.start()
+
+    def accept(self):
+        if self.pending and not self.cancel.is_set():
+            self.open(self.pending)
+
+    def open(self, proposal):
+        self.stop()
+        self.root.after_cancel(self.timer)
+        self.root.unbind("<Escape>")
+        self.panel.destroy()
+        self.root.resizable(True,True)
+        self.ui = review(self.root,proposal)
+        self.ui.new_task = self.new_task
+        if not hasattr(self.ui,"reset_task"):
+            bar = ttk.Frame(self.root)
+            bar.pack(fill="x",padx=12,pady=(0,8))
+            ttk.Label(bar,textvariable=self.shortcuts).pack(side="left")
+            ttk.Button(bar,text="New task",command=self.new_task).pack(side="right")
+
+    def new_task(self):
+        ui = self.ui
+        if getattr(ui,"execution_active",False) or getattr(ui,"busy",False):
+            ui.status.set("Stop the current operation before changing tasks.")
+            return
+        self.restart = True
+        ui.close()
+
+
+if __name__ == "__main__":
+    import ctypes
+    ctypes.windll.user32.SetProcessDPIAware()
+    import sys
+    if sys.argv[1:] == ["--check"]:
+        from check_unified import check
+        check(Launcher)
+        sys.exit(0)
+    from overlay_keys import Hotkeys, attach
+    prefill = sys.argv[1:] == ["--disposable"]
+    while True:
+        window = tk.Tk()
+        launcher = Launcher(window)
+        keys = Hotkeys()
+        attach(launcher,keys)
+        if prefill:
+            launcher.test_log = True
+            launcher.goal.set('Open Notepad and type "Stark test" then open Calculator')
+            launcher.begin()
+            print("Disposable plan requested. Waiting for review.", flush=True)
+            prefill = False
+        try:
+            window.mainloop()
+        finally:
+            keys.close()
+        if not launcher.restart:
+            break

@@ -36,6 +36,10 @@ class GuiInfo(c.Structure):
     ] + [("rect", w.RECT)]
 
 
+class UnsettledSelection(AssistantError):
+    """The caret may have advanced between WM_GETTEXT and EM_GETSEL."""
+
+
 def observe(api, target):
     def classname(handle):
         name = c.create_unicode_buffer(128)
@@ -69,16 +73,21 @@ def observe(api, target):
     if classname(info.focus) == "edit":
         start, end = (len(raw[:i].replace("\r\n", "\n")) for i in (start, end))
     if (copied != len(raw) or copied >= 8193 or not text.isascii() or len(text) > 4096
-            or not 0 <= start <= end <= len(text) or api.GetForegroundWindow() != target):
+            or api.GetForegroundWindow() != target):
         raise AssistantError("Cannot verify this document. Use short ASCII text in Notepad.")
+    if not 0 <= start <= end <= len(text):
+        raise UnsettledSelection("Text and caret are out of sync. Check the document.")
     return Editor(info.focus, text, start, end)
 
 
 def verify_result(read, expected, stop):
     deadline = time.monotonic() + 0.8
     while not stop.is_set():
-        if read() == expected:
-            return
+        try:
+            if read() == expected:
+                return
+        except UnsettledSelection:
+            pass  # Retry only observation, never input.
         if time.monotonic() >= deadline:
             break
         stop.wait(0.04)

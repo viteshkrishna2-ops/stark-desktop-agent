@@ -1,0 +1,273 @@
+"""Run via Start-Stark-Unified.cmd --check. No personal desktop or online access."""
+from time import monotonic, sleep
+from unittest.mock import patch
+from benchmark_web import local_model, ROOT, PAGES
+from web_session import Session
+
+
+def wait(root, condition, timeout=60):
+    deadline = monotonic()+timeout
+    while not condition():
+        if monotonic()>deadline:
+            raise AssertionError("Interface timed out")
+        root.update()
+        sleep(.02)
+
+
+def check(launcher):
+    import tkinter as tk
+    check_single_review(launcher)
+    check_windows(launcher)
+    check_transfer(launcher)
+    root = tk.Tk()
+    root.withdraw()
+    app = launcher(root)
+    with patch("tkinter.messagebox.askyesno",side_effect=[False,True]), patch("voice.transcribe",return_value="Open Calculator") as speech:
+        app.voice.invoke()
+        speech.assert_not_called()
+        app.voice.invoke()
+        wait(root,lambda: app.goal.get()=="Open Calculator")
+        assert app.pending is None
+        speech.assert_called_once()
+    app.goal.set("Open Calculator")
+    app.begin()
+    app.stop()
+    app.worker.join(3)
+    root.after(150, lambda: app.goal.set('Open Notepad and type "Test" then open Calculator'))
+    wait(root,lambda: "Test" in app.goal.get())
+    assert app.pending is None and app.next.instate(["disabled"])
+    app.begin()
+    wait(root,lambda: app.pending)
+    app.next.invoke()
+    ui = app.ui
+    ui._restore_window = lambda: None
+    assert ui.dry_run.get()
+    with patch("app.Desktop") as desktop:
+        desktop.return_value.resolve.return_value = ("test-notepad",)
+        ui.task.insert("end"," changed")
+        ui.capture_button.invoke()
+        assert "Task changed" in ui.status.get()
+        ui.task.delete("end-9c","end-1c")
+        ui.capture_button.invoke()
+        wait(root,lambda: ui.approve_button.instate(["!disabled"]),5)
+        assert len(ui.workflow.steps)==3
+        ui.approve_button.invoke()
+        wait(root,lambda: not ui.execution_active,5)
+        assert "Simulation" in ui.proposal.get()
+        desktop.return_value.launch.assert_not_called()
+        ui._restore_window = lambda: None
+        ui.stop_button.invoke()
+        assert ui.stop_event.is_set()
+    for callback in root.tk.call("after","info"):
+        root.after_cancel(callback)
+    root.destroy()
+    print("Desktop: cancelled stale plan, reviewed three steps, simulated first launch, Stop passed",flush=True)
+    with local_model() as port:
+        class Offline(Session):
+            def __init__(self,*args,**kwargs):
+                assert not kwargs["online"] and kwargs["fixtures"] is PAGES
+                super().__init__(*args,headless=True,port=port,**kwargs)
+        root = tk.Tk()
+        root.withdraw()
+        app = launcher(root)
+        app.goal.set('Expand Southbound then open garden and type "fern" in the plant filter '
+                     +ROOT+'rail '+ROOT+'garden')
+        app.begin()
+        wait(root,lambda: app.pending)
+        app.next.invoke()
+        ui = app.ui
+        try:
+            with patch("web_app.Session",Offline), patch("web_app.messagebox.askyesno",side_effect=[False,True]):
+                assert not ui.online.get() and ui.dry.get()
+                ui.begin.invoke()
+                assert ui.session is None
+                ui.dry.set(False)
+                t = monotonic()
+                ui.begin.invoke()
+                for kind in ("expand","navigate","fill"):
+                    wait(root,lambda: not ui.busy)
+                    assert ui.proposal and ui.proposal.kind==kind, ui.preview.get()
+                    wait(root,lambda: ui.approve.instate(["!disabled"]),3)
+                    ui.approve.invoke()
+                wait(root,lambda: not ui.busy)
+                session = ui.session
+                state = ui.pool.submit(session.observe).result(8)
+                assert state.url==ROOT+"garden" and state.items[0][3]=="fern"
+                assert session.history[0]=="Expand Southbound"
+                assert not session.review and "Final field verified" in ui.preview.get()
+                print("Browser:",session.history,round(monotonic()-t,3),"s",ui.preview.get(),flush=True)
+                ui.stop()
+                assert session.stop.is_set() and ui.session is None
+                # Changed tasks must go back through the launcher.
+                ui.goal.delete("1.0","end")
+                ui.goal.insert("1.0",'Find "Southbound"')
+                ui.begin.invoke()
+                assert not ui.session and "changed" in ui.status.get()
+        finally:
+            ui.close()
+
+def check_transfer(launcher):
+    import tkinter as tk
+    from editor import Editor
+    from navigation import Target
+
+    class Offline(Session):
+        def __init__(self,*args,**kwargs):
+            assert kwargs["fixtures"] is PAGES and not kwargs["online"]
+            super().__init__(*args,headless=True,**kwargs)
+
+    class Sandbox:
+        document = "Stark-blank-fixture.txt"
+        target = Target("notepad",22,33,"Notepad",document)
+        editor = Editor(44,"",0,0)
+        actions = []
+
+        def resolve(self,app):
+            assert app=="notepad"
+            return ("fixture",)
+
+        def launch(self,app,proof,stop):
+            assert self.disposable and self.resolve(app)==proof and not stop.is_set()
+            self.actions.append(app)
+
+        def wait_for(self,app,stop):
+            return self.target
+
+        def refocus(self,target,stop):
+            assert target == self.target and not stop.is_set()
+
+        def read(self,target):
+            assert target==self.target
+            return self.editor
+
+        def send(self,target,proof,action,stop):
+            assert self.read(target)==proof and not stop.is_set()
+            assert action=={"type":"text","text":"Weekdays from 9 to 5"}
+            self.actions.append(action["text"])
+            Sandbox.editor = proof.after(action)
+
+    for mode in ("lookup","batch","reject","transfer","combined"):
+        root = tk.Tk()
+        root.withdraw()
+        Sandbox.actions = []
+        Sandbox.editor = Editor(44,"",0,0)
+        app = launcher(root)
+        goal = 'Find "Weekdays" across '+ROOT+'index '+ROOT+'library'
+        if mode not in ("lookup","batch"):
+            goal += " then copy it into a new Notepad document"
+        app.goal.set(goal)
+        app.begin()
+        wait(root,lambda: app.pending,4)
+        app.next.invoke()
+        ui = app.ui
+        try:
+            t = monotonic()
+            with patch("web_app.Session",Offline),patch("note_transfer.Desktop",Sandbox), \
+                 patch("web_app.messagebox.askyesno",side_effect=[True,mode!="reject",True]) as consent:
+                ui.dry.set(False)
+                if mode in ("batch","combined"):
+                    ui.lookup.invoke()
+                else:
+                    ui.begin.invoke()
+                def approve(kind):
+                    wait(root,lambda: not ui.busy)
+                    assert ui.proposal and ui.proposal.kind==kind,ui.preview.get()
+                    wait(root,lambda: ui.approve.instate(["!disabled"]),4)
+                    ui.approve.invoke()
+                if mode not in ("batch","combined"):
+                    approve("navigate")
+                wait(root,lambda: not ui.busy)
+                assert ROOT+"library" in ui.preview.get() and "Weekdays from 9 to 5" in ui.preview.get(),ui.preview.get()
+                if mode in ("lookup","batch"):
+                    assert consent.call_count==1
+                    assert not ui.session.review and ui.proposal.kind=="done"
+                else:
+                    if mode=="combined":
+                        wait(root,lambda: ui.transfer.winfo_manager()=="pack",4)
+                        ui.transfer.invoke()
+                    else:
+                        approve("note_launch")
+                    if mode=="reject":
+                        assert not ui.session and not Sandbox.actions
+                    else:
+                        if mode!="combined":
+                            approve("note_type")
+                        wait(root,lambda: not ui.busy)
+                        assert consent.call_count==(2 if mode=="combined" else 3)
+                        assert "Weekdays from 9 to 5" in consent.call_args.args[1]
+                        assert Sandbox.actions==["notepad","Weekdays from 9 to 5"]
+                        assert Sandbox.editor.text=="Weekdays from 9 to 5"
+                        assert ui.proposal.kind=="done" and not ui.session.review
+                print(mode,"offline Edge + simulated desktop",round(monotonic()-t,3),"s",flush=True)
+        finally:
+            for callback in root.tk.call("after","info"):
+                root.after_cancel(callback)
+            ui.close()
+
+def check_windows(launcher):
+    from tests.test_window_tasks import FakeWindows
+    import tkinter as tk
+    root = tk.Tk()
+    root.withdraw()
+    app = launcher(root)
+    desktop = FakeWindows()
+    try:
+        app.goal.set("Launch Character Map then minimize it then restore it")
+        app.begin()
+        wait(root,lambda: app.pending,4)
+        with patch("window_tasks.Native",return_value=desktop):
+            app.next.invoke()
+            ui = app.ui
+            ui.check.invoke()
+            wait(root,lambda: not ui.busy)
+            assert ui.dry.get() and ui.approve.instate(["disabled"]) and not desktop.actual
+            ui.mode.invoke()
+            ui.check.invoke()
+            for count in range(3):
+                wait(root,lambda: ui.approve.instate(["!disabled"]),4)
+                assert len(desktop.actual)==count
+                ui.approve.invoke()
+            wait(root,lambda: not ui.busy)
+            assert desktop.actual==["launch character map","minimize character map","restore character map"]
+            ui.cancel()
+            assert ui.stop.is_set() and ui.approve.instate(["disabled"])
+            print("Unified window review: plan only, three simulated actions and Stop passed",flush=True)
+    finally:
+        for callback in root.tk.call("after","info"):
+            root.after_cancel(callback)
+        root.destroy()
+
+def check_single_review(launcher):
+    import tkinter as tk
+    from tests.test_task_run import Document
+    from overlay_keys import dispatch
+    root = tk.Tk()
+    root.withdraw()
+    app = launcher(root)
+    fixture = Document()
+    try:
+        with patch("task_run.Desktop",return_value=fixture), \
+                patch("tkinter.messagebox.askyesno",side_effect=[False,True,True]), \
+                patch("voice.transcribe",return_value="Open Calculator.") as speech:
+            app.voice_run.invoke()
+            speech.assert_not_called()
+            app.voice_run.invoke()
+            wait(root,lambda: app.pending,3)
+            dispatch(app,"stop")
+            assert not app.pending
+            app.voice_run.invoke()
+            wait(root,lambda: "1/1 verified." in app.status.get(),8)
+            assert fixture.actions==["calculator"]
+            assert speech.call_count==2
+            app.goal.set('Open Notepad and type "Stark test" then open Calculator')
+            app.begin()
+            wait(root,lambda: app.pending,3)
+            app.run_button.invoke()
+            wait(root,lambda: "3/3 verified." in app.status.get(),6)
+            assert fixture.actions[-1]=="calculator" and fixture.doc.text=="Stark test"
+            assert len(fixture.actions)==4
+            print("One-review typing, mock Voice Run consent, Stop and countdown passed",flush=True)
+    finally:
+        for callback in root.tk.call("after","info"):
+            root.after_cancel(callback)
+        root.destroy()
