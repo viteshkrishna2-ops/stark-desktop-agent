@@ -12,7 +12,7 @@ const search=document.querySelector('input'), list=document.querySelector('secti
       detail=document.querySelector('article');
 search.oninput=()=>{
   list.replaceChildren(); detail.replaceChildren();
-  for(const [name,key] of [['Blue Orchid Mini','blue-1'],['Blue Orchid','blue-2'],['Fern','fern']]){
+  for(const [name,key] of [['Blue Orchid Mini','blue-1'],['Blue Orchid','blue-2'],['Fern','fern'],['Mira Sample Two','test-2'],['Mira Sample','test-1']]){
     if(!name.includes(search.value))continue;
     const b=document.createElement('button');
     b.type='button'; b.dataset.key=key; b.textContent=name;
@@ -88,7 +88,23 @@ class FixturePort:
         self.guard()
 
 
-def acceptance(cancel=False):
+def synthetic_scope(command):
+    # Test data only. Never resolve a real contact or send anything.
+    import re
+    match = re.fullmatch(r"(?:open (?:web whatsapp|whatsapp web) and )?message (.+)",command,re.I)
+    check(match is not None)
+    directory = (("Mira Sample","test-1"),("Mira Sample Two","test-2"))
+    hits = [(name,key) for name,key in directory
+            if match[1].lower().startswith(name.lower()+" ")]
+    check(len(hits)==1)
+    name,key = hits[0]
+    scope = Scope(SCOPE.url,name,key,match[1][len(name)+1:])
+    scope.validate()
+    return scope
+
+
+def acceptance(cancel=False,scope=SCOPE):
+    check(scope.url==SCOPE.url)
     from practice_browser import browser_path
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -102,7 +118,7 @@ def acceptance(cancel=False):
             opened = []
             def route(r):
                 req = r.request
-                if (not opened and req.url==SCOPE.url and req.method=="GET"
+                if (not opened and req.url==scope.url and req.method=="GET"
                         and req.is_navigation_request() and req.frame==page.main_frame):
                     opened.append(True)
                     r.fulfill(status=200,content_type="text/html",body=HTML)
@@ -113,20 +129,20 @@ def acceptance(cancel=False):
             ctx.on("page",lambda _:violations.append(True))
             page.on("download",lambda _:violations.append(True))
             page.on("dialog",lambda d:(violations.append(True),d.dismiss()))
-            page.goto(SCOPE.url,timeout=5000)
+            page.goto(scope.url,timeout=5000)
             port = FixturePort(page,violations)
             stop = Event()
-            review = DraftReview(SCOPE,port,stop)
+            review = DraftReview(scope,port,stop)
             def progress(action):
                 if cancel and action=="draft":
                     stop.set()
-            result = review.run(SCOPE,progress)
+            result = review.run(scope,progress)
             steps = ("search","detail") if cancel else ("search","detail","draft")
             check(result.verified==steps and not violations and opened==[True])
-            heading = page.get_by_role("heading",name=SCOPE.item,exact=True)
+            heading = page.get_by_role("heading",name=scope.item,exact=True)
             draft = page.get_by_role("textbox",name="Local draft",exact=True)
-            check(heading.get_attribute("data-key")==draft.get_attribute("data-key")==SCOPE.key)
-            check(draft.input_value()==("" if cancel else SCOPE.draft))
+            check(heading.get_attribute("data-key")==draft.get_attribute("data-key")==scope.key)
+            check(draft.input_value()==("" if cancel else scope.draft))
             check(not violations and page.locator("form").count()==0)
             print("Exact detail and draft verified",steps)
             print(result.status)
@@ -137,3 +153,4 @@ def acceptance(cancel=False):
 if __name__=="__main__":
     acceptance()
     acceptance(True)
+    acceptance(scope=synthetic_scope("open web WhatsApp and message Mira Sample hi"))

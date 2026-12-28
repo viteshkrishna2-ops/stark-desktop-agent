@@ -25,14 +25,12 @@ class Dialogue:
             if self.result:
                 return self.result
             raise AssistantError("No verified result from the previous task.")
-        if re.fullmatch(r"(?i)(?:now |also )?(?:find|look for|search for) .+ (?:there|on that site)[.!?]?",text):
-            from site_search import parse_site
-            old=parse_site(self.goal)
-            if old:
-                query=re.sub(r"(?i)^(?:now |also )?","",text)
-                query=re.sub(r"(?i) (?:there|on that site)[.!?]?$","",query)
-                via="open "+old.link+" then " if old.link else ""
-                return "On "+old.url+" "+via+query
+        if re.search(r"(?i)\bwhats?\s*app\b",text):
+            raise AssistantError("WhatsApp account access and messaging are unavailable. Nothing opened or sent.")
+        from site_search import followup
+        next_search=followup(text,self.goal)
+        if next_search:
+            return next_search
         if arithmetic(self.goal):
             # Only carry the Calculator destination into another exact expression.
             follow = re.sub(r"(?i)^(?:and |now |then |what about )+", "", text)

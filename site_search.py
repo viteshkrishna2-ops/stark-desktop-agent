@@ -8,7 +8,7 @@ from web_session import Session
 
 HOST = r"(?:https://)?[a-z0-9.-]+\.[a-z]{2,}(?:/[a-z0-9_./~-]*)?"
 TERM = r"[a-z0-9][a-z0-9 ,'-]{0,69}"
-SEARCH = r"(?:find|look for|search for|locate)"
+
 RISK = re.compile(r"\b(?:sign|log|register|logout|subscribe|cart|checkout|pay|remove|edit|post|"
                   r"message|share|upload|reset|confirm|join|apply|cancel|reply|redirect|callback|"
                   r"add|vote|donate|book|unsubscribe|activate|redeem|invite|action|new)\b",re.I)
@@ -26,16 +26,68 @@ class Request:
                 "Public HTML only. Site sees up to two page requests. No forms or sign-in.")
 
 
+# Hand-reviewed destinations only. Never ask a model for an address.
+SITES = {
+    "python": "www.python.org",
+    "python website": "www.python.org",
+    "python docs": "docs.python.org/3/",
+    "python documentation": "docs.python.org/3/",
+    "wikipedia": "en.wikipedia.org/wiki/Main_Page",
+    "english wikipedia": "en.wikipedia.org/wiki/Main_Page",
+    "mdn": "developer.mozilla.org/en-US/",
+    "mozilla developer network": "developer.mozilla.org/en-US/",
+    "w3c": "www.w3.org",
+}
+KNOWN = "|".join(re.escape(x) for x in sorted(SITES,key=len,reverse=True))
+ASK = r"(?:find|look for|search for|locate|look up|show me|check for)"
+
+
+def normalize_site(text):
+    text = re.sub(r"^(?:(?:now|also|then) )?(?:(?:could|would|can) you )?(?:please )?", "", text.strip(),flags=re.I)
+    # Resolve names only in the destination slot, never inside the search phrase.
+    simple = re.fullmatch(rf"(?:check|search|look on) (?:the )?({KNOWN}) for ({TERM})[.?!]?",text,re.I)
+    if simple:
+        return "On "+SITES[simple[1].lower()]+" find "+simple[2]
+    prefix = re.fullmatch(
+        rf"(?:on|at|open|visit|go to|check) (?:the )?({KNOWN}),? "
+        rf"(?:(?:and|then) )?((?:(?:open|follow) {TERM}? (?:and|then) )?{ASK} {TERM}[.?!]?)",
+        text,re.I)
+    if prefix:
+        return "On "+SITES[prefix[1].lower()]+" "+prefix[2]
+    suffix = re.fullmatch(rf"({ASK} {TERM}?) (?:on|at|in) (?:the )?({KNOWN})[.?!]?",text,re.I)
+    if suffix:
+        return suffix[1]+" on "+SITES[suffix[2].lower()]
+    return text
+
+
+def followup(text,previous):
+    if len(text)>160 or not text.isascii() or not text.isprintable():
+        return None
+    m=re.fullmatch(rf"(?:(?:now|also|then) )?(?:{ASK}|what about|how about) "
+                   rf"({TERM}?)(?: (?:there|on that site|on the same page))?[.?!]?",text,re.I)
+    if not m or not re.search(r"(?i)^(?:what about|how about|now |also |then )|"
+                              r" (?:there|on that site|on the same page)[.?!]?$",text):
+        return None
+    if re.search(r"(?i)\b(?:on|at|in|instead|open|switch|visit|except|without|not|don't)\b",m[1]):
+        return None
+    old=parse_site(previous)
+    if not old:
+        return None
+    via="open "+old.link+" then " if old.link else ""
+    new="On "+old.url+" "+via+"find "+m[1]
+    return new if parse_site(new) else None
+
+
 def parse_site(text):
     if not text or len(text)>320 or not text.isascii() or not text.isprintable():
         return None
-    text = re.sub(r"^(?:please |can you |could you )","",text.strip(),flags=re.I)
+    text = normalize_site(text)
     text = re.sub(r"(?<=[a-zA-Z0-9]) dot (?=[a-zA-Z])",".",text,flags=re.I)
-    m = re.fullmatch(rf"on ({HOST}),? (?:(?:open|follow) ({TERM}?) (?:then|and) )?{SEARCH} ({TERM})[.?!]?",text,re.I)
+    m = re.fullmatch(rf"on ({HOST}),? (?:(?:open|follow) ({TERM}?) (?:then|and) )?{ASK} ({TERM})[.?!]?",text,re.I)
     if m:
         site,link,phrase=m.groups()
     else:
-        m = re.fullmatch(rf"{SEARCH} ({TERM}?) (?:on|at) ({HOST})[.?!]?",text,re.I)
+        m = re.fullmatch(rf"{ASK} ({TERM}?) (?:on|at) ({HOST})[.?!]?",text,re.I)
         if not m:
             return None
         phrase,site=m.groups()

@@ -29,6 +29,12 @@ minimized. The review panel shows which shortcuts Windows accepted.
 Use **Speak and run** or type a request and press Enter. For example, try
 **On www.python.org open About then find programming** or
 **Find programming on www.python.org**. Spoken domains can use “dot”.
+You can also say **Check Python for programming**, **Look up classes in Python docs**
+or **Find Python on Wikipedia**. Known destinations include the Python website,
+Python documentation, English Wikipedia, MDN and W3C. These searches cover
+sampled text on the specified page only. After a search, **What about community?**
+keeps the last page and optional link. Each new search requires review.
+
 Review the exact host, optional link label and search phrase. Choose **Run
 reviewed task** to allow the page requests. Stop cancels remaining steps.
 

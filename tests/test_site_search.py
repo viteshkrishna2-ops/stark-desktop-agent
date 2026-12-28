@@ -70,3 +70,33 @@ class SiteSearch(TestCase):
         with self.assertRaises(AssistantError):
             search(REQUEST,stop,Mock())
         factory.assert_not_called()
+
+    def test_known_sites(self):
+        for text in ("Check Python for programming","Please show me programming on Python", "Go to the Python website and look up programming",
+                     "Would you please open Python then check for programming"):
+            self.assertEqual(parse_site(text),Request("https://www.python.org/","","programming"))
+        self.assertEqual(parse_site("Look up classes in Python docs").url,"https://docs.python.org/3/")
+        self.assertEqual(parse_site("Find Python on Wikipedia").phrase,"Python")
+        self.assertIsNone(parse_site("Find cats on an unknown site"))
+        self.assertIsNone(parse_site("Look up bags on Python store"))
+
+    def test_follow_up_scope(self):
+        d=Dialogue("On Python open About then find programming")
+        for phrase in ("What about community?", "Also look up community", "Show me community on the same page"):
+            self.assertEqual(parse_site(d.resolve(phrase)),Request("https://www.python.org/","About","community"))
+        self.assertEqual(d.resolve("What about cats on Wikipedia?"),"What about cats on Wikipedia?")
+        self.assertEqual(parse_site(d.resolve("Now find Mars on Wikipedia")).url,"https://en.wikipedia.org/wiki/Main_Page")
+
+    def test_no_live_messaging(self):
+        from check_dynamic_draft import synthetic_scope
+        cmd="open web WhatsApp and message Mira Sample hi"
+        with self.assertRaisesRegex(AssistantError,"Nothing opened or sent"):
+            Dialogue().resolve(cmd)
+        scope=synthetic_scope(cmd)
+        self.assertEqual((scope.key,scope.draft),("test-1","hi"))
+        with self.assertRaises(AssistantError):
+            synthetic_scope(cmd.replace("Mira Sample","Other"))
+
+        with self.assertRaises(AssistantError):
+            synthetic_scope("message Mira Sample Two hello")
+        self.assertEqual(synthetic_scope("message Mira Sample Hello there").draft,"Hello there")

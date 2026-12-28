@@ -332,6 +332,12 @@ def check_site(launcher):
         return site_search.search(request,stop,progress,fixtures=pages)
     try:
         with patch(launcher.__module__+".site_search",side_effect=offline) as work:
+            app.queue_spoken("open web WhatsApp and message Mira Sample hi")
+            assert "Nothing opened or sent" in app.status.get() and not app.pending and not work.called
+            app.queue_spoken("Could you please go to Python and find programming?")
+            wait(root,lambda:app.pending,5)
+            assert app.pending.url=="https://www.python.org/" and not work.called
+            app.stop()
             app.queue_spoken("On gallery dot invalid open Visit then find opening hours")
             wait(root,lambda:app.pending,5)
             assert "https://gallery.invalid/" in app.status.get() and not work.called
