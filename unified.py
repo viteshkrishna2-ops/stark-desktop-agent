@@ -1,6 +1,7 @@
 """One task field. Planning never grants execution authority."""
 from dataclasses import dataclass
 from itertools import permutations
+import time
 import queue
 import re
 import threading
@@ -8,6 +9,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from workflow import parse
+from agenda_adapter import compound, propose
+from desktop_agenda import Review as AgendaReview
 from calculator_controls import arithmetic
 from window_tasks import scope as window_scope, WindowReview
 from note_transfer import lookup_request
@@ -133,21 +136,22 @@ class Launcher:
             return tk.Button(parent,text=label,command=command,bg=bg,fg=fg,relief="flat",
                              activebackground="#d2dbdf",activeforeground="#10161b",bd=0,
                              cursor="hand2",padx=12,pady=6,font=("Segoe UI Semibold",10))
-        button(top,"Stop   Esc",self.stop,"#5b2e32","#ffc3c6").pack(side="right")
+        button(top,"Stop   Esc",self.stop,"#9c2639","#ffffff").pack(side="right")
         button(top,"Start Ollama",self.server,p["bg"],"#bbc6cd").pack(side="right",padx=6)
         row = tk.Frame(p,bg="#252b32",padx=6,pady=6)
         row.pack(fill="x",pady=(11,8))
         self.goal = tk.StringVar()
-        self.goal.trace_add("write",lambda *_: self.stop())
-        self.entry = entry = tk.Entry(row,width=39,textvariable=self.goal,font=("Segoe UI",12),bg=row["bg"],
+        self.goal.trace_add("write",lambda *_: self.reset_task())
+        self.entry = entry = tk.Entry(row,width=32,textvariable=self.goal,font=("Segoe UI",12),bg=row["bg"],
                          fg="#ffffff",insertbackground="white",bd=0,relief="flat")
         entry.pack(side="left",fill="x",expand=True,padx=8)
         entry.bind("<Return>",lambda _:self.begin())
         entry.focus_set()
         self.voice = button(row,"Dictate",self.listen)
-        self.voice.pack(side="left",padx=5)
+
         self.voice_run = button(row,"Speak and run",lambda:self.listen(True),"#8ee8cc","#0e211c")
         self.voice_run.pack(side="left",padx=(0,5))
+        self.voice.pack(side="left",padx=(0,5))
         button(row,"Plan",self.begin).pack(side="left")
         self.status = tk.StringVar(value="Say 'Open Calculator' with Speak and run, or type a task and press Enter.")
         tk.Label(p,textvariable=self.status,wraplength=500,justify="left",bg=p["bg"],fg="#bfcad4",
@@ -160,6 +164,7 @@ class Launcher:
         self.buttons.pack(fill="x")
         self.next = ttk.Button(self.buttons,text="Continue to review",state="disabled",command=self.accept)
         self.run_button = button(self.buttons,"Run reviewed task",self.start_run,"#8ee8cc","#0e211c")
+        self.voice_until = {}
         self.finish = None
         root.bind("<Escape>",lambda _:self.stop())
         root.protocol("WM_DELETE_WINDOW",self.close)
@@ -170,6 +175,10 @@ class Launcher:
         self.root.destroy()
 
     def stop(self):
+        self.voice_until = {}
+        self.reset_task()
+
+    def reset_task(self):
         self.cancel.set()
         self.entry.configure(state="normal")
         self.pending = None
@@ -193,7 +202,7 @@ class Launcher:
         if getattr(self,"worker",None) and self.worker.is_alive():
             self.status.set("Waiting for the local planner to finish.")
             return
-        self.stop()
+        self.reset_task()
         self.cancel = token = threading.Event()
         raw = self.goal.get()
         try:
@@ -208,7 +217,7 @@ class Launcher:
         self.status.set("Planning locally...")
         def work():
             try:
-                result = plan(goal,token)
+                result = propose(goal,token) if compound(goal) else plan(goal,token)
             except Exception as exc:
                 result = str(exc)
             self.events.put((token,result))
@@ -238,6 +247,11 @@ class Launcher:
                             self.status.set("Check the transcript before planning.")
                     else:
                         self.status.set("No speech recognized.")
+                elif isinstance(result,AgendaReview):
+                    self.pending = result
+                    self.status.set("Review inferred steps. New disposable note only. No saving or sending.\n"
+                                    + "\n".join(f"{i}. {c.label}" for i,c in enumerate(result.preview.steps,1)))
+                    self.run_button.pack(side="left",pady=(8,0))
                 elif isinstance(result,Plan):
                     self.pending = result
                     if not result.calculation:
@@ -292,9 +306,29 @@ class Launcher:
 
     def start_run(self):
         proposal = self.pending
+        if isinstance(proposal,AgendaReview):
+            if self.cancel.is_set() or self.goal.get()!=proposal.preview.goal:
+                self.stop()
+                return
+            token = self.cancel
+            self.pending = None
+            self.run_button.pack_forget()
+            self.entry.configure(state="disabled")
+            self.dialogue.started()
+            def execute_review():
+                def report(i,n,label):
+                    self.events.put((token,{"message":f"{i}/{n} verified. Next: {label}"}))
+                outcome = proposal.run(proposal.preview,True,report)
+                count = len(outcome.verified)
+                message = (f"{count}/{outcome.total} verified. No further actions."
+                           if count==outcome.total else f"{count}/{outcome.total} verified. {outcome.status}")
+                self.events.put((token,{"message":message,"final":True}))
+            self.worker = threading.Thread(target=execute_review,daemon=True)
+            self.worker.start()
+            return
         if not proposal or self.cancel.is_set() or not eligible(proposal):
             return
-        self.stop()
+        self.reset_task()
         self.cancel = token = threading.Event()
         self.dialogue.started()
         self.entry.configure(state="disabled")
@@ -324,23 +358,29 @@ class Launcher:
         if getattr(self,"worker",None) and self.worker.is_alive():
             self.status.set("Wait for the current operation to finish.")
             return
-        self.stop()
+        self.reset_task()
         prompt = ("Use the microphone locally for up to 15 seconds. Allow one spoken task for 90 seconds: "
                   "open Calculator, Character Map or blank Notepad and manage only their windows "
                   "(focus, minimize, maximize or restore), or a supported integer Calculator expression. No typing or sites. "
                   "Say 'Open Calculator'. Simple launches start after 2 seconds. Stop cancels."
                   if automatic else "Replace this task with up to 15 seconds of local dictation?")
-        if not messagebox.askyesno("Voice Run" if automatic else "Use microphone?",prompt,
-                                   default="no",parent=self.root):
-            return
-        self.stop()
+        if time.monotonic() >= self.voice_until.get(automatic,0):
+            prompt = ("For five minutes, each press of this button allows one local recording "
+                      "up to 15 seconds. Stop revokes permission. No automatic restart.\n\n" + prompt)
+            if not messagebox.askyesno("Voice Run" if automatic else "Use microphone?",prompt,
+                                       default="no",parent=self.root):
+                return
+            self.voice_until[automatic] = time.monotonic() + 300
+        self.reset_task()
         self.cancel = token = threading.Event()
         self.finish = finish = threading.Event()
         (self.voice_run if automatic else self.voice).configure(text="Finish")
-        self.status.set("Listening locally. Press Finish when done or Stop to discard.")
+        self.status.set("Listening locally (15s max). Pause to finish. Stop discards.")
         def record():
             try:
-                result = (transcribe(finish,token,15),automatic)
+                def decoding():
+                    self.events.put((token,{"message":"Microphone off. Transcribing locally..."}))
+                result = (transcribe(finish,token,15,on_decode=decoding),automatic)
             except Exception as exc:
                 result = "Speech unavailable: " + str(exc)
             self.events.put((token,result))

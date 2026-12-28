@@ -56,20 +56,38 @@ class RuntimeTests(unittest.TestCase):
 
     @patch("voice.whisper_model")
     def test_finish_keeps_audio_but_stop_discards(self, model):
-        sound = Mock()
-        numpy = Mock()
-        sound.rec.return_value = [0.0] * 16000
-        model.return_value.transcribe.return_value = ([Mock(text="hello")],None)
+        from unittest.mock import MagicMock
+        sound, numpy = MagicMock(), MagicMock()
         finish, cancel = threading.Event(), threading.Event()
-        finish.set()
+        stream = sound.InputStream.return_value.__enter__.return_value
+        def read(size):
+            if stream.read.call_count == 6:
+                finish.set()
+            return MagicMock(), False
+        stream.read.side_effect = read
+        numpy.sqrt.return_value = .04
+        model.return_value.transcribe.return_value = ([Mock(text="hello")],None)
         with patch.dict("sys.modules",sounddevice=sound,numpy=numpy), patch.dict(
-            "os.environ",LOCAL_ASSISTANT_WHISPER_MODEL="."), patch("voice.time.monotonic", side_effect=[0, .5, .5]):
-            self.assertEqual(transcribe(finish,cancel,1),"hello")
+            "os.environ",LOCAL_ASSISTANT_WHISPER_MODEL="."):
+            decoded = Mock()
+            self.assertEqual(transcribe(finish,cancel,1,on_decode=decoded),"hello")
+            decoded.assert_called_once()
+            sound.InputStream.return_value.__exit__.assert_called_once()
             cancel.set()
             self.assertEqual(transcribe(finish,cancel,1),"")
         model.assert_called_once()
-        self.assertEqual(sound.stop.call_count,1)
-        sound.rec.assert_called_once()
+        sound.InputStream.assert_called_once()
+        sound.InputStream.return_value.__exit__.assert_called_once()
+
+    def test_one_utterance(self):
+        from voice import SpeechEnd
+        gate = SpeechEnd()
+        for rms in [0]*30 + [.1] + [0]*30:
+            self.assertFalse(gate.feed(rms))
+        self.assertFalse(gate.started)
+        for rms in [.02]*5 + [0]*15 + [.02]*5 + [0]*23:
+            self.assertFalse(gate.feed(rms))
+        self.assertTrue(gate.feed(0))
 
 
 class AppTests(unittest.TestCase):

@@ -92,7 +92,7 @@ def recognize_samples(model, samples, cancel, language):
     return "" if cancel.is_set() else " ".join(words)
 
 
-def transcribe(finish, cancel, seconds):
+def transcribe(finish, cancel, seconds, on_decode=None):
     if cancel.is_set():
         return ""
     path = configured_model()
@@ -103,19 +103,45 @@ def transcribe(finish, cancel, seconds):
     language = recognition_language()
     import sounddevice as sd
     import numpy as np
-    audio = sd.rec(int(seconds * 16000), samplerate=16000, channels=1, dtype="float32")
-    started = time.monotonic()
-    try:
-        while time.monotonic() - started < seconds:
-            if finish.wait(.05) or cancel.is_set():
-                break
-    finally:
-        sd.stop()
-    if cancel.is_set():
+    if finish.is_set() or cancel.is_set():
         return ""
-    samples = min(len(audio), max(0, int((time.monotonic() - started) * 16000)))
-    if samples < 4000:
-        return ""  # Ignore recordings shorter than one-quarter second.
+    blocks = []
+    gate = SpeechEnd()
+    with sd.InputStream(samplerate=16000, channels=1, dtype="float32", blocksize=800) as stream:
+        until = time.monotonic() + seconds
+        while not cancel.is_set() and not finish.is_set() and time.monotonic() < until:
+            data, overflow = stream.read(800)
+            if overflow:
+                raise RuntimeError("Audio dropped. Please repeat your task.")
+            blocks.append(data.copy())
+            if gate.feed(float(np.sqrt(np.mean(data ** 2)))):
+                break
+    if cancel.is_set() or not gate.started or len(blocks) < 5:
+        return ""
+    if not finish.is_set() and gate.quiet < 6:
+        raise RuntimeError("Speech reached the time limit. Try a shorter task.")
+    if on_decode is not None:
+        on_decode()
     return recognize_samples(
-        whisper_model(path), np.asarray(audio[:samples]).reshape(-1), cancel, language
+        whisper_model(path), np.concatenate(blocks).reshape(-1), cancel, language
     )
+
+
+class SpeechEnd:
+    """50 ms blocks. Whisper VAD still validates speech before transcription."""
+    def __init__(self):
+        self.floor = .001
+        self.active = self.quiet = 0
+        self.started = False
+
+    def feed(self, rms):
+        if rms >= max(.003, self.floor * 3):
+            self.active += 1
+            self.started |= self.active >= 3
+            self.quiet = 0
+        else:
+            if not self.started:
+                self.floor = .9 * self.floor + .1 * rms
+            self.active = 0
+            self.quiet += 1
+        return self.started and self.quiet >= 24

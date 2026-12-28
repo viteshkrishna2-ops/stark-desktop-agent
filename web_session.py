@@ -99,7 +99,7 @@ class Session:
         from playwright.sync_api import sync_playwright
         self.driver = sync_playwright().start()
         self.browser = self.driver.chromium.launch(executable_path=str(browser_path()),
-            headless=self.headless, chromium_sandbox=True, timeout=18000,
+            headless=self.headless, chromium_sandbox=True, timeout=30000,
             args=["--disable-background-networking","--no-first-run"])
         self.context = self.browser.new_context(accept_downloads=False,service_workers="block",
             offline=self.fixtures is not None,java_script_enabled=False,permissions=[],
@@ -393,6 +393,8 @@ class ReadGoalGrant:
             check()
             if s.pages or s.history:
                 raise AssistantError("Reader already started.")
+            from reading_agenda import Agenda
+            agenda = Agenda(self.goal)
             s.explore=True
             progress("Opening reviewed start page")
             expected=s.start()
@@ -400,10 +402,14 @@ class ReadGoalGrant:
                 check()
                 if s.observe()!=expected:
                     raise AssistantError("Page changed during reading.")
-                step=s.plan()
+                if agenda.pending:
+                    agenda.visited.add(expected.url)
+                    step=s.plan(agenda.propose)
+                else:
+                    step=s.plan()
                 check()
                 if step.kind=="blocked":
-                    return step
+                    return agenda.result() if agenda.pending else step
                 if step.kind=="done":
                     return Choice("blocked","Planner stopped; complete task result not independently verified. Inspect the page.")
                 if step.kind not in self.ALLOWED or s.review!=(expected,step):
@@ -411,8 +417,16 @@ class ReadGoalGrant:
                 progress(f"{i+1}/8: {step.label}")
                 check()
                 expected=s.execute(step)
+                check()
+                if agenda.pending and step.kind in ("read","evidence"):
+                    agenda.record(expected,step)
+                    if not agenda.pending:
+                        return agenda.result()
+                    continue
                 if step.kind in ("read","evidence"):
                     return Choice("done","Observed evidence from "+expected.url+"\n"+step.text+"\nCheck that this answers the goal.")
+            if agenda.pending:
+                return agenda.result()
             return Choice("blocked","Eight-step reading limit reached. Review the page.")
         finally:
             s.review=None

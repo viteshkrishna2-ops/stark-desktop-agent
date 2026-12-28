@@ -40,7 +40,7 @@ ALLOWED = frozenset([f"num{i}Button" for i in range(10)]+[v[0] for v in OPS.valu
 
 def arithmetic(goal):
     match = re.fullmatch(
-        r"(?:please )?(?:(?:open|launch|start) calculator (?:and|then) )?(?:calculate|compute|what is|use calculator (?:to compute|to calculate)) "
+        r"(?:please )?(?:(?:open|launch|start) calculator (?:and|then) )?(?:calculate|compute|what is|calculator,?|use calculator (?:to compute|to calculate)) "
         r"([1-9][0-9]{0,2}) *(plus|minus|times|into|multiplied by|[+*-]) *([1-9][0-9]{0,2})"
         r"(?: in calculator)?[?.]?", " ".join(goal.lower().split()))
     if not match:
@@ -114,7 +114,7 @@ class Calculation:
             if self.observe()!=before:
                 raise AssistantError("Target changed before invocation.")
             self.adapter.invoke(before,button,self.stop)
-            end = time.monotonic()+.5
+            end = time.monotonic()+1.5
             while True:
                 after = self.observe()
                 if (after.generation!=before.generation or after.controls!=before.controls):

@@ -126,6 +126,8 @@ class Desktop(Windows):
                 argv.append(blank.name)
         if stop.is_set():
             raise AssistantError("Launch cancelled.")
+        if app=="calculator":
+            self.before_calculator = self.foreground()
         process = subprocess.Popen(argv, shell=False, cwd=proof[0].parent)
         if app=="character map":
             self.character_process = process
@@ -215,7 +217,11 @@ class Desktop(Windows):
     def wait_for(self, app, stop):
         deadline = time.monotonic() + 6
         while not stop.is_set() and time.monotonic() < deadline:
-            target = self.identify(self.foreground())
+            current = self.foreground()
+            if app=="calculator" and current==getattr(self,"before_calculator",None):
+                stop.wait(.05)
+                continue
+            target = self.identify(current)
             if target and target.title == app and target.handle == self.foreground():
                 if app == "notepad" and getattr(self, "disposable", False):
                     from dataclasses import replace

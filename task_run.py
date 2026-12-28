@@ -94,13 +94,21 @@ def run_task(proposal,stop,progress,desktop=None,planner=None,calculator_adapter
         timer.check()
         if d.resolve("calculator") != proof:
             raise AssistantError("Calculator launch identity changed.")
+        # The hosted app, not just ApplicationFrameHost, must be newly born.
+        birth = time.time_ns()//100 + 621355968000000000
         d.launch("calculator",proof,timer)
         target = d.wait_for("calculator",timer)
         timer.check()
         if not d.same_window(target) or d.foreground()!=target.handle:
             raise AssistantError("Calculator window unverified.")
+        if calculator_adapter is None:
+            # Let the new app finish initializing. Never refocus after drift.
+            if timer.wait(.8) or d.foreground()!=target.handle or not d.same_window(target):
+                raise AssistantError("New Calculator lost focus. No controls invoked.")
         adapter = (calculator_adapter or NativeCalculator)(target,timer)
         job = Calculation(proposal.task,target,adapter,timer)
+        if calculator_adapter is None:
+            fresh_calculator(job.initial.generation,birth)
         # The exact operator is already determined from the reviewed literal
         # expression; no local model round-trip is needed for this decision.
         result = job.run(True, lambda i,n,b: progress(f"{i}/{n} verified. Next: {b}"),
@@ -162,3 +170,9 @@ def run_task(proposal,stop,progress,desktop=None,planner=None,calculator_adapter
                 raise AssistantError("Progress unconfirmed.")
     timer.check()
     return f"{len(steps)}/{len(steps)} verified. No further actions."
+
+def fresh_calculator(generation,birth):
+    # CalcUI emits UTC DateTime ticks for both owner and hosted process.
+    match = re.fullmatch(r"[0-9]+-([0-9]+)-[0-9.-]+",generation)
+    if not match or int(match[1]) < birth:
+        raise AssistantError("Calculator process was reused. No controls invoked.")

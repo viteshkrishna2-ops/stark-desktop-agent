@@ -16,12 +16,35 @@ minimized. The review panel shows which shortcuts Windows accepted.
   step-by-step alternative in preview mode. Stop cannot undo completed
   actions. An in-flight operation may finish. Inspect an uncertain result
   before retrying. Use **New task** to return to the launcher.
-- **Speak and run** asks to use the microphone for one task. Say **Open Calculator**
-  and press **Finish**. Check the transcript. Simple Calculator, Notepad and
+- **Speak and run** asks once per five-minute session. Press it for each task, say
+  **Open Calculator** and pause for 1.2 seconds with Whisper. **Finish** ends capture early.
+  Stop revokes consent. Dictation has separate consent. Check the transcript. Simple Calculator, Notepad and
   Character Map launches start after two seconds. Stop or edit to cancel.
   Multi-step window tasks still require the explicit **Stark run ... confirm**
   phrase. **Dictate** only fills the task field for editing. No background
   listening is enabled. Use Stop or its keyboard shortcut after recording.
+
+## Calculator follow-ups
+
+Say **Calculator 2 into 2**, then use **Speak and run** again and say
+**What was the result?** or **Now 3 times 4**. Only an exact integer
+expression is supported. Each calculation requires a new blank Standard
+Calculator process. A reused window, focus loss, unexpected nested window or
+unconfirmed control stops execution. Check partial results before retrying.
+
+## Mixed desktop review
+
+For a new disposable note and a window change, try **Put "Workshop" in Notepad and maximize it**.
+Start local Ollama first. Check the inferred steps, exact text and order before choosing
+**Run reviewed task**. Only the new disposable document and a Character Map process
+launched for the task are eligible for this combined planner. A verified step count
+covers the listed steps. Check that they match your request. Stop prevents later steps.
+Calculator remains on its separate guarded path.
+
+For compound reading, include a starting HTTPS URL and choose **Run reading goal**
+in the browser review. Stark can return separate source excerpts for multiple topics.
+These are keyword matches. Review the quoted text before relying on an answer.
+Dynamic drafts are offline test fixtures only.
 
 ## Tasks to try
 
@@ -61,8 +84,7 @@ Edge, Playwright and local Ollama with qwen2.5vl:3b. A fresh setup needs
 a .venv with requirements-browser.txt and build-speech.cmd for the Windows
 speech helper. A local Whisper folder can also be configured below. There is
 no paid model or cloud speech dependency. The optional **Install-UnifiedShortcut.ps1**
-creates a per-user shortcut to this folder and does not replace existing links.
-Earlier shortcuts point to separate builds.
+creates or updates the single **Stark** desktop shortcut. Close Stark before updating.
 
 For a local lookup without Ollama, try **Find "Southbound" on https://pages.invalid/rail**.
 Stark samples the first 300 headings, paragraphs, list items, table rows, definitions,

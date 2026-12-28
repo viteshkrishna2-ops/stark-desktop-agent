@@ -16,6 +16,7 @@ def wait(root, condition, timeout=60):
 
 def check(launcher):
     import tkinter as tk
+    check_agenda(launcher)
     check_single_review(launcher)
     check_windows(launcher)
     check_transfer(launcher)
@@ -202,7 +203,10 @@ def check_transfer(launcher):
         finally:
             for callback in root.tk.call("after","info"):
                 root.after_cancel(callback)
+            pool = ui.pool
             ui.close()
+            if pool:
+                pool.shutdown(wait=True)
 
 def check_windows(launcher):
     from tests.test_window_tasks import FakeWindows
@@ -247,7 +251,7 @@ def check_single_review(launcher):
     fixture = Document()
     try:
         with patch("task_run.Desktop",return_value=fixture), \
-                patch("tkinter.messagebox.askyesno",side_effect=[False,True,True]), \
+                patch("tkinter.messagebox.askyesno",side_effect=[False,True,True,False,False]) as mic, \
                 patch("voice.transcribe",return_value="Open Calculator.") as speech:
             app.voice_run.invoke()
             speech.assert_not_called()
@@ -258,7 +262,16 @@ def check_single_review(launcher):
             app.voice_run.invoke()
             wait(root,lambda: "1/1 verified." in app.status.get(),8)
             assert fixture.actions==["calculator"]
-            assert speech.call_count==2
+            assert speech.call_count==2 and mic.call_count==3
+            app.voice_run.invoke()
+            wait(root,lambda: app.pending,3)
+            assert mic.call_count==3
+            app.goal.set("cancel pending")
+            app.voice.invoke()
+            assert mic.call_count==4
+            app.voice_until[True]=0
+            app.voice_run.invoke()
+            assert mic.call_count==5 and speech.call_count==3
             app.goal.set('Open Notepad and type "Stark test" then open Calculator')
             app.begin()
             wait(root,lambda: app.pending,3)
@@ -270,4 +283,35 @@ def check_single_review(launcher):
     finally:
         for callback in root.tk.call("after","info"):
             root.after_cancel(callback)
+        root.destroy()
+
+def check_agenda(launcher):
+    import tkinter as tk
+    from tests.test_desktop_agenda import Workspace
+    from desktop_agenda import Review
+    from agenda_adapter import DesktopAdapter
+    root=tk.Tk()
+    root.withdraw()
+    app=launcher(root)
+    d=Workspace()
+    def proposal(goal,stop):
+        def planner(g,labels):
+            return [labels.index(x) for x in ("launch notepad","write blank notepad [Workshop]","maximize notepad")]
+        return Review(goal,DesktopAdapter(d,lambda app:lambda target:True),stop,planner)
+    try:
+        with patch(launcher.__module__+".propose",proposal):
+            app.goal.set('Put "Workshop" in Notepad and maximize it')
+            app.begin()
+            wait(root,lambda:app.pending,5)
+            assert not d.actions and "maximize notepad" in app.status.get()
+            app.stop()
+            assert not d.actions
+            app.begin()
+            wait(root,lambda:app.pending,5)
+            app.run_button.invoke()
+            wait(root,lambda:"3/3 verified" in app.status.get(),6)
+            assert d.doc.text=="Workshop" and d.mode=="maximized"
+            print("Hidden agenda review, cancel and verified mixed workflow passed",flush=True)
+    finally:
+        root.after_cancel(app.timer)
         root.destroy()
