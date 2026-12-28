@@ -25,6 +25,14 @@ class Dialogue:
             if self.result:
                 return self.result
             raise AssistantError("No verified result from the previous task.")
+        if re.fullmatch(r"(?i)(?:now |also )?(?:find|look for|search for) .+ (?:there|on that site)[.!?]?",text):
+            from site_search import parse_site
+            old=parse_site(self.goal)
+            if old:
+                query=re.sub(r"(?i)^(?:now |also )?","",text)
+                query=re.sub(r"(?i) (?:there|on that site)[.!?]?$","",query)
+                via="open "+old.link+" then " if old.link else ""
+                return "On "+old.url+" "+via+query
         if arithmetic(self.goal):
             # Only carry the Calculator destination into another exact expression.
             follow = re.sub(r"(?i)^(?:and |now |then |what about )+", "", text)
@@ -42,5 +50,5 @@ class Dialogue:
 
     def finished(self, message):
         # Only explicit observed results may be answered conversationally.
-        if message.startswith("Calculator result verified:") or re.fullmatch(r"\d+/\d+ verified\. No further actions\.",message):
+        if message.startswith(("Calculator result verified:","Page match from https://")) or re.fullmatch(r"\d+/\d+ verified\. No further actions\.",message):
             self.result=message

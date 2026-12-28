@@ -148,14 +148,20 @@ class Session:
             .map(e=>e.innerText.slice(0,200)).join(' ').slice(0,1600)]""")
         if data[3]!="visible" or page.locator('input[type=password], [role=dialog], dialog[open]').count():
             raise AssistantError("Unexpected tab, sign-in or dialog. Review manually.")
-        items = tuple(map(tuple,page.locator(ELEMENTS).evaluate_all(READ)))
+        controls = page.locator(ELEMENTS)
+        script = READ
+        if getattr(self,"site_phrase",None):
+            if controls.count()>600:
+                raise AssistantError("Too many links for exact review.")
+            script = READ.replace("slice(0,60)", "slice(0,600)")
+        items = tuple(map(tuple,controls.evaluate_all(script)))
         releases = ()
         if "version" in self.goal.lower() or "release" in self.goal.lower():
             rows = page.locator("main li, main tr, main p, [role=main] li, [role=main] tr, [role=main] p").evaluate_all(
                 "(rows)=>rows.slice(0,200).filter(e=>e.getClientRects().length).map(e=>e.innerText.slice(0,240))")
             releases = release_lines(rows)
         matches = ()
-        phrase = requested_phrase(self.goal)
+        phrase = getattr(self,"site_phrase",None) or requested_phrase(self.goal)
         if phrase:
             rows = page.locator("h1,h2,h3,h4,p,li,tr,dt,dd,summary,figcaption").evaluate_all(
                 """(rows)=>rows.slice(0,300).filter(e=>e.checkVisibility({opacityProperty:true,
@@ -169,6 +175,8 @@ class Session:
                 if (phrase.casefold() in line.casefold() and line.isprintable()
                         and not SENSITIVE.search(line) and line not in evidence):
                     evidence.append(line)
+            if getattr(self,"site_phrase",None):
+                evidence.sort(key=lambda line: (len(line)<40, -len(line)))
             matches = tuple(evidence[:3])
         excerpts = []
         if self.explore:

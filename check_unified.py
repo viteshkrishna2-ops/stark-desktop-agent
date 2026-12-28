@@ -16,6 +16,7 @@ def wait(root, condition, timeout=60):
 
 def check(launcher):
     import tkinter as tk
+    check_site(launcher)
     check_agenda(launcher)
     check_single_review(launcher)
     check_windows(launcher)
@@ -315,3 +316,48 @@ def check_agenda(launcher):
     finally:
         root.after_cancel(app.timer)
         root.destroy()
+
+def check_site(launcher):
+    import tkinter as tk
+    import site_search
+    from threading import Event
+    root=tk.Tk()
+    root.withdraw()
+    app=launcher(root)
+    base="https://gallery.invalid/"
+    dest=base+"visit/"
+    pages={base:'<a href="/visit/">Visit</a>',dest:'<p>Opening hours are 9 to 5.</p>'}
+    def offline(request,stop,progress):
+        assert request.url==base
+        return site_search.search(request,stop,progress,fixtures=pages)
+    try:
+        with patch(launcher.__module__+".site_search",side_effect=offline) as work:
+            app.queue_spoken("On gallery dot invalid open Visit then find opening hours")
+            wait(root,lambda:app.pending,5)
+            assert "https://gallery.invalid/" in app.status.get() and not work.called
+            app.stop()
+            assert not work.called
+            app.goal.set("On gallery.invalid open Visit then find opening hours")
+            app.begin()
+            wait(root,lambda:app.pending,5)
+            app.run_button.invoke()
+            wait(root,lambda:app.entry.cget("state")=="normal",65)
+            assert dest in app.status.get() and "9 to 5" in app.status.get(),app.status.get()
+            app.goal.set("Now find orchids there")
+            app.begin()
+            wait(root,lambda:app.pending,5)
+            assert app.pending.link=="Visit" and app.pending.phrase=="orchids" and work.call_count==1
+            print("Reviewed site search, real Edge fixture, Stop and follow-up passed",flush=True)
+    finally:
+        root.after_cancel(app.timer)
+        root.destroy()
+    stop=Event()
+    def cancel(message):
+        if message.startswith("Following"):
+            stop.set()
+    try:
+        offline(site_search.parse_site("On gallery.invalid open Visit then find hours"),stop,cancel)
+    except site_search.AssistantError:
+        assert stop.is_set()
+    else:
+        raise AssertionError("Navigation continued after Stop")

@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from workflow import parse
+from site_search import Request as SiteRequest, parse_site, search as site_search
 from agenda_adapter import compound, propose
 from desktop_agenda import Review as AgendaReview
 from calculator_controls import arithmetic
@@ -217,7 +218,7 @@ class Launcher:
         self.status.set("Planning locally...")
         def work():
             try:
-                result = propose(goal,token) if compound(goal) else plan(goal,token)
+                result = parse_site(goal) or (propose(goal,token) if compound(goal) else plan(goal,token))
             except Exception as exc:
                 result = str(exc)
             self.events.put((token,result))
@@ -247,6 +248,10 @@ class Launcher:
                             self.status.set("Check the transcript before planning.")
                     else:
                         self.status.set("No speech recognized.")
+                elif isinstance(result,SiteRequest):
+                    self.pending = result
+                    self.status.set(result.review())
+                    self.run_button.pack(side="left",pady=(8,0))
                 elif isinstance(result,AgendaReview):
                     self.pending = result
                     self.status.set("Review inferred steps. New disposable note only. No saving or sending.\n"
@@ -306,6 +311,28 @@ class Launcher:
 
     def start_run(self):
         proposal = self.pending
+        if isinstance(proposal,SiteRequest):
+            if self.cancel.is_set() or parse_site(self.dialogue.goal)!=proposal:
+                self.stop()
+                return
+            token = self.cancel
+            self.pending = None
+            self.run_button.pack_forget()
+            self.entry.configure(state="disabled")
+            self.dialogue.started()
+            def read_site():
+                def update(msg):
+                    self.events.put((token,{"message":msg}))
+                try:
+                    msg = site_search(proposal,token,update)
+                except AssistantError as exc:
+                    msg = "Paused. "+str(exc)
+                except Exception:
+                    msg = "Page unavailable or timed out. Check the exact HTTPS address."
+                self.events.put((token,{"message":msg,"final":True}))
+            self.worker = threading.Thread(target=read_site,daemon=True)
+            self.worker.start()
+            return
         if isinstance(proposal,AgendaReview):
             if self.cancel.is_set() or self.goal.get()!=proposal.preview.goal:
                 self.stop()

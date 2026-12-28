@@ -24,6 +24,25 @@ minimized. The review panel shows which shortcuts Windows accepted.
   phrase. **Dictate** only fills the task field for editing. No background
   listening is enabled. Use Stop or its keyboard shortcut after recording.
 
+## Find text on a public website
+
+Use **Speak and run** or type a request and press Enter. For example, try
+**On www.python.org open About then find programming** or
+**Find programming on www.python.org**. Spoken domains can use “dot”.
+Review the exact host, optional link label and search phrase. Choose **Run
+reviewed task** to allow the page requests. Stop cancels remaining steps.
+
+Stark uses a separate, temporary Edge context. It reads one HTTPS page and
+optionally one unambiguous same-host link, then matches text locally. No
+query or form is submitted. The site still sees the page requests. The
+search samples up to 300 text elements with up to 360 characters each.
+A missing match does not mean the phrase is absent. Redirects, scripts,
+sign-in, sensitive paths, forms and ambiguous links are unsupported.
+
+Say **Now find community there** to review a fresh search using the same
+starting URL and link. **What was the result?** recalls the last matched
+excerpt in this launcher session without revisiting the site.
+
 ## Calculator follow-ups
 
 Say **Calculator 2 into 2**, then use **Speak and run** again and say
