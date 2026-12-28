@@ -35,3 +35,9 @@ class DialogueTests(TestCase):
     def test_explicit_new_goal(self):
         d=Dialogue("calculate 2 into 2", attempted=True)
         self.assertEqual(d.resolve("open browser"),"open browser")
+
+    def test_whisper_mixed_number_formats(self):
+        from calculator_controls import arithmetic
+        d=Dialogue("Calculator 2 times 2.")
+        self.assertEqual(arithmetic(d.resolve("Now three times four.")),("3","*","4"))
+        self.assertFalse(arithmetic("calculate three times four then delete"))

@@ -16,6 +16,7 @@ def wait(root, condition, timeout=60):
 
 def check(launcher):
     import tkinter as tk
+    check_talk(launcher)
     check_site(launcher)
     check_agenda(launcher)
     check_single_review(launcher)
@@ -367,3 +368,67 @@ def check_site(launcher):
         assert stop.is_set()
     else:
         raise AssertionError("Navigation continued after Stop")
+
+def check_talk(launcher):
+    import tkinter as tk
+    from overlay_keys import dispatch
+    root=tk.Tk()
+    root.withdraw()
+    app=launcher(root)
+    entered=[]
+    spoken=[]
+    start=monotonic()
+    def recognize(finish,stop,seconds,on_decode):
+        assert 1<=seconds<=12 and not finish.is_set()
+        on_decode()
+        return spoken.pop(0)
+    def execute(plan,stop,progress):
+        entered.append(plan.calculation)
+        return "Calculator result verified: "+{"2":"4","3":"12"}[plan.calculation[0]]
+    try:
+        with patch.object(root,"winfo_viewable",return_value=True), \
+             patch("voice.configured_model",return_value="fixture"), \
+             patch("voice.transcribe",side_effect=recognize) as mic, \
+             patch("tkinter.messagebox.askyesno",return_value=False) as consent, \
+             patch(launcher.__module__+".run_task",side_effect=execute), \
+             patch(launcher.__module__+".site_search") as site:
+            app.talk_button.invoke()
+            assert not mic.called
+            consent.return_value=True
+            spoken.extend(["Calculator 2 into 2","Now three times four.","what was the result?","Stop."])
+            app.talk_button.invoke()
+            wait(root,lambda:not app.talk_end,18)
+            assert not spoken and consent.call_count==2 and mic.call_count==4
+            assert entered==[("2","*","2"),("3","*","4")]
+            assert app.dialogue.result.endswith("12") and "Stopped" in app.status.get()
+            print("Talk: arithmetic, follow-up, recall and Stop",round(monotonic()-start,3),"s",flush=True)
+            spoken.append("Check Python for programming")
+            app.talk_button.invoke()
+            wait(root,lambda:app.pending,4)
+            assert not app.talk_end and app.pending.url=="https://www.python.org/" and not site.called
+            app.stop()
+            spoken.append("Open Calculator")
+            app.talk_button.invoke()
+            wait(root,lambda:app.pending,3)
+            dispatch(app,"stop")
+            assert not app.talk_end and not app.pending
+            spoken.append("Cancel")
+            app.talk_button.invoke()
+            wait(root,lambda:not app.talk_end,3)
+            assert not spoken and len(entered)==2
+            spoken.append("Calculator 2 into 2")
+            app.talk_button.invoke()
+            wait(root,lambda:app.pending,3)
+            app.talk_end=monotonic()-.01
+            wait(root,lambda:not app.talk_end,2)
+            assert not app.pending
+            spoken.append("")
+            app.talk_button.invoke()
+            wait(root,lambda:not app.talk_end,2)
+            assert "No clear speech" in app.status.get()
+            assert not site.called and len(entered)==2
+    finally:
+        app.stop()
+        for callback in root.tk.call("after","info"):
+            root.after_cancel(callback)
+        root.destroy()

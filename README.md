@@ -1,7 +1,8 @@
 # Stark for Windows | Local preview
 
 **Start here.** Double-click **Start-Stark-Unified.cmd** in this folder.
-Keep one copy open so it can register both shortcuts. The console can be
+The desktop shortcut **Stark** opens this same launcher. Open it first.
+Keep one copy running. Closing it releases both global shortcuts. The console can be
 minimized. The review panel shows which shortcuts Windows accepted.
 
 - **Ctrl+Shift+J** brings the overlay forward. **Ctrl+Shift+K** requests Stop
@@ -16,6 +17,15 @@ minimized. The review panel shows which shortcuts Windows accepted.
   step-by-step alternative in preview mode. Stop cannot undo completed
   actions. An in-flight operation may finish. Inspect an uncertain result
   before retrying. Use **New task** to return to the launcher.
+- **Talk 60s** requires local Whisper and explicit permission each time.
+  Up to five turns, each up to 12 seconds, can start in one minute.
+  Wait for **Listening locally** before speaking. Try **Calculator two times two**,
+  **Now three times four**, **What was the result?**, then **Stop**.
+  The microphone reopens after verified results, including result recall.
+  Speech during listening can trigger a supported launch or calculation.
+  Silence, an error, hiding the window, expiry or Stop ends the session.
+  Site searches leave Talk for review. During transcription and execution
+  the mic is off. Use Ctrl+Shift+K or the visible Stop button then.
 - **Speak and run** asks once per five-minute session. Press it for each task, say
   **Open Calculator** and pause for 1.2 seconds with Whisper. **Finish** ends capture early.
   Stop revokes consent. Dictation has separate consent. Check the transcript. Simple Calculator, Notepad and

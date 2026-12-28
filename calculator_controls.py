@@ -39,6 +39,10 @@ ALLOWED = frozenset([f"num{i}Button" for i in range(10)]+[v[0] for v in OPS.valu
 
 
 def arithmetic(goal):
+    # Local speech can emit words in one turn and digits in the next.
+    numbers = "one two three four five six seven eight nine".split()
+    goal = " ".join(str(numbers.index(token)+1) if token in numbers else token
+                    for token in goal.lower().strip().rstrip("?.!").split())
     match = re.fullmatch(
         r"(?:please )?(?:(?:open|launch|start) calculator (?:and|then) )?(?:calculate|compute|what is|calculator,?|use calculator (?:to compute|to calculate)) "
         r"([1-9][0-9]{0,2}) *(plus|minus|times|into|multiplied by|[+*-]) *([1-9][0-9]{0,2})"

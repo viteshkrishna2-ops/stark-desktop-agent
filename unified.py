@@ -153,7 +153,14 @@ class Launcher:
         self.voice_run = button(row,"Speak and run",lambda:self.listen(True),"#8ee8cc","#0e211c")
         self.voice_run.pack(side="left",padx=(0,5))
         self.voice.pack(side="left",padx=(0,5))
-        button(row,"Plan",self.begin).pack(side="left")
+        self.plan_button = button(row,"Plan",self.begin)
+        self.plan_button.pack(side="left")
+        self.talk_button = button(top,"Talk 60s",self.talk,"#8ee8cc","#0e211c")
+        self.talk_button.pack(side="left",padx=10)
+        self.talk_end = 0
+        self.turns = 0
+        self.talk_callback = None
+        root.bind("<Unmap>",lambda event:self.stop() if event.widget is root and self.talk_end else None)
         self.status = tk.StringVar(value="Say 'Open Calculator' with Speak and run, or type a task and press Enter.")
         tk.Label(p,textvariable=self.status,wraplength=500,justify="left",bg=p["bg"],fg="#bfcad4",
                  font=("Segoe UI",10)).pack(anchor="w")
@@ -175,9 +182,120 @@ class Launcher:
         self.stop()
         self.root.destroy()
 
+    def end_talk(self):
+        if self.talk_callback is not None:
+            self.root.after_cancel(self.talk_callback)
+            self.talk_callback = None
+        self.talk_end = 0
+        for b in (self.voice,self.voice_run,self.plan_button):
+            b.configure(state="normal")
+        self.talk_button.configure(text="Talk 60s")
+        self.entry.configure(state="normal")
+
+    def talk(self):
+        from tkinter import messagebox
+        from voice import configured_model
+        if self.talk_end:
+            self.stop()
+            return
+        if getattr(self,"worker",None) and self.worker.is_alive():
+            return
+        self.stop()
+        if not configured_model():
+            self.status.set("Talk requires local Whisper. Use Speak and run for one command.")
+            return
+        if not messagebox.askyesno("Start local conversation?",
+                "Listen locally for up to five turns in 60 seconds, up to 12 seconds each. "
+                "After a verified result the microphone reopens automatically. Nearby speech may trigger "
+                "a blank Notepad, Calculator or Character Map launch, or integer arithmetic. "
+                "Other tasks require review. No automatic website requests or typing.\n\n"
+                "Say Stop while listening. During countdown or execution use Stop or Ctrl+Shift+K.",
+                default="no",parent=self.root):
+            return
+        self.reset_task()
+        self.talk_end = time.monotonic()+60
+        self.turns = 0
+        self.talk_button.configure(text="End talk")
+        for b in (self.voice,self.voice_run,self.plan_button):
+            b.configure(state="disabled")
+        self.next_turn()
+
+    def next_turn(self):
+        from voice import transcribe
+        self.talk_callback = None
+        left = int(self.talk_end-time.monotonic())
+        if left<2 or self.turns>=5 or not self.root.winfo_viewable():
+            self.end_talk()
+            self.status.set("Conversation ended. Microphone off.")
+            return
+        if getattr(self,"worker",None) and self.worker.is_alive():
+            self.talk_callback = self.root.after(80,self.next_turn)
+            return
+        self.cancel.set()
+        self.cancel = token = threading.Event()
+        self.turns += 1
+        seconds = min(12,left)
+        self.entry.configure(state="disabled")
+        self.status.set(f"Listening locally {self.turns}/5 (up to {seconds}s). Say Stop to end.")
+        def record():
+            def decoding():
+                self.events.put((token,{"message":"Microphone off. Transcribing locally..."}))
+            try:
+                text = transcribe(threading.Event(),token,seconds,on_decode=decoding)
+            except Exception:
+                text = ""
+            self.events.put((token,{"heard":text}))
+        self.worker = threading.Thread(target=record,daemon=True)
+        self.worker.start()
+
+    def again(self):
+        if self.talk_end and self.turns<5 and time.monotonic()+3<self.talk_end:
+            self.status.set(self.status.get()+"\nListening again in 1.5s. Stop ends talk.")
+            self.talk_callback = self.root.after(1500,self.next_turn)
+        else:
+            self.end_talk()
+            self.status.set(self.status.get()+"\nConversation ended. Microphone off.")
+
+    def heard(self,text):
+        if not text or not text.strip():
+            self.stop()
+            self.status.set("No clear speech. Conversation ended. Microphone off.")
+            return
+        if re.fullmatch(r"(?i)(?:stark[, ]+)?(?:please )?(?:stop|cancel)(?: listening)?[.!?]?",text.strip()):
+            self.stop()
+            return
+        self.goal.set(text)
+        self.entry.configure(state="disabled")
+        try:
+            resolved = self.dialogue.resolve(text)
+        except AssistantError as exc:
+            self.stop()
+            self.status.set(str(exc)+" Conversation ended.")
+            return
+        if ASK_RESULT.fullmatch(text.strip()):
+            self.status.set(resolved)
+            self.again()
+            return
+        try:
+            proposal = spoken(resolved,Plan)
+        except AssistantError:
+            self.end_talk()
+            self.queue_spoken(text)
+            return
+        if not proposal:
+            self.stop()
+            return
+        if not proposal.calculation and proposal.task not in ("open notepad","open calculator","open character map"):
+            self.end_talk()
+            self.status.set("Conversation ended. Review this multi-step task separately.")
+            return
+        self.queue_spoken(text)
+
     def stop(self):
+        self.end_talk()
         self.voice_until = {}
         self.reset_task()
+        self.status.set("Stopped. Check any action already in progress.")
 
     def reset_task(self):
         self.cancel.set()
@@ -200,6 +318,8 @@ class Launcher:
             self.status.set(str(exc))
 
     def begin(self):
+        if self.talk_end:
+            return
         if getattr(self,"worker",None) and self.worker.is_alive():
             self.status.set("Waiting for the local planner to finish.")
             return
@@ -226,15 +346,28 @@ class Launcher:
         self.worker.start()
 
     def poll(self):
+        if self.talk_end and (time.monotonic()>=self.talk_end or not self.root.winfo_viewable()):
+            self.stop()
         while not self.events.empty():
             token,result = self.events.get_nowait()
             if token is self.cancel and not token.is_set():
                 if isinstance(result,dict):
+                    if "heard" in result:
+                        self.heard(result["heard"])
+                        continue
                     self.status.set(result["message"])
                     if result.get("final"):
                         self.dialogue.finished(result["message"])
                         self.entry.configure(state="normal")
-                        self.entry.focus_set()
+                        if self.talk_end:
+                            if self.dialogue.result:
+                                self.entry.configure(state="disabled")
+                                self.again()
+                            else:
+                                self.end_talk()
+                                self.status.set(result["message"]+" Conversation ended.")
+                        else:
+                            self.entry.focus_set()
                     continue
                 self.finish = None
                 self.voice.configure(text="Dictate")
@@ -305,6 +438,9 @@ class Launcher:
         delay = 2 if len(proposal.summary().splitlines())==1 else 4
         self.status.set(f"Starting in {delay}s. Stop to cancel.\n"+proposal.summary())
         def launch():
+            if self.talk_end and (time.monotonic()>=self.talk_end or not self.root.winfo_viewable()):
+                self.stop()
+                return
             if self.cancel is token and not token.is_set() and self.pending is proposal:
                 self.start_run()
         self.root.after(delay*1000,launch)
@@ -446,6 +582,10 @@ if __name__ == "__main__":
     import ctypes
     ctypes.windll.user32.SetProcessDPIAware()
     import sys
+    if sys.argv[1:] == ["--check-keys"]:
+        from check_native_keys import check
+        check(Launcher)
+        sys.exit(0)
     if sys.argv[1:] == ["--check"]:
         from check_unified import check
         check(Launcher)
@@ -456,6 +596,8 @@ if __name__ == "__main__":
     while True:
         window = tk.Tk()
         launcher = Launcher(window)
+        window.deiconify()
+        window.state("normal")
         launcher.dialogue = dialogue
         keys = Hotkeys()
         attach(launcher,keys)

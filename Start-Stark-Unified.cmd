@@ -7,6 +7,11 @@ if /i "%~1"=="--disposable" (
     if errorlevel 1 exit /b 1
     exit /b 0
 )
+if /i "%~1"=="--check-keys" (
+    "%PY%" -B -u unified.py --check-keys
+    if errorlevel 1 exit /b 1
+    exit /b 0
+)
 if /i "%~1"=="--check" (
     "%PY%" -B unified.py --check
     if errorlevel 1 exit /b 1

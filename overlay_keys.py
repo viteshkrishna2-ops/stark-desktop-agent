@@ -11,18 +11,23 @@ class Hotkeys:
     def __init__(self):
         self.closed = threading.Event()
         self.events = queue.Queue()
+        self.errors = {}
         self.thread = threading.Thread(target=self.listen,daemon=True)
         self.thread.start()
 
     def listen(self):
         user = ctypes.WinDLL("user32",use_last_error=True)
         user.PeekMessageW.argtypes = [ctypes.POINTER(w.MSG),w.HWND,w.UINT,w.UINT,w.UINT]
+        user.RegisterHotKey.argtypes = [w.HWND,ctypes.c_int,w.UINT,w.UINT]
+        user.UnregisterHotKey.argtypes = [w.HWND,ctypes.c_int]
         registered = {}
         try:
             for ident,(action,key) in KEYS.items():
                 # Ctrl + Shift + MOD_NOREPEAT. No override when a shortcut is taken.
                 if user.RegisterHotKey(None,ident,0x4006,ord(key)):
                     registered[ident] = action
+                else:
+                    self.errors[action] = ctypes.get_last_error()
             self.events.put(("ready",tuple(registered.values())))
             msg = w.MSG()
             while not self.closed.wait(.04):
@@ -41,6 +46,8 @@ class Hotkeys:
 def dispatch(launcher,action):
     ui = getattr(launcher,"ui",launcher)
     if action=="stop":
+        if hasattr(launcher,"root") and not launcher.root.winfo_viewable():
+            dispatch(launcher,"summon")
         # Each surface owns its own stop token. No global input or focus changes.
         if callable(getattr(ui,"stop",None)):
             ui.stop()
@@ -54,6 +61,12 @@ def dispatch(launcher,action):
         if hasattr(ui,"pin"):
             ui.pin.set(True)
         root.lift()
+        if hasattr(root,"winfo_id") and isinstance(root.winfo_id(),int):
+            user = ctypes.windll.user32
+            user.GetAncestor.restype = w.HWND
+            hwnd = user.GetAncestor(w.HWND(root.winfo_id()),2)
+            if hwnd:
+                user.SetForegroundWindow(w.HWND(hwnd))
         # Avoid force-focus or simulated keys. Explicitly focus only our own task field.
         if ui is launcher:
             launcher.entry.focus_set()
@@ -64,9 +77,17 @@ def attach(launcher,keys):
         while not keys.events.empty():
             action,value = keys.events.get_nowait()
             if action=="ready":
-                launcher.shortcuts.set("    ".join(
-                    (f"Ctrl+Shift+{key}  {name}" if name in value else f"{name} shortcut unavailable")
-                    for name,key in KEYS.values()))
+                labels = []
+                for name,key in KEYS.values():
+                    chord = "Ctrl+Shift+"+key
+                    if name in value:
+                        labels.append(chord+" "+name)
+                    else:
+                        code = keys.errors.get(name)
+                        reason = "already in use" if code==1409 else f"Windows error {code}"
+                        labels.append(chord+" "+reason)
+                hint = "Open Stark first. Minimize to keep keys active." if len(value)==2 else "Use Alt+Tab and Stop. Close duplicate copies and reopen."
+                launcher.shortcuts.set("    ".join(labels)+"\\n"+hint)
             else:
                 dispatch(launcher,action)
         launcher.root.after(60,poll)
