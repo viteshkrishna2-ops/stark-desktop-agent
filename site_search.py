@@ -19,8 +19,15 @@ class Request:
     url: str
     link: str
     phrase: str
+    rendered: bool=False
+    expand: str=""
+    target: str=""
 
     def review(self):
+        if self.rendered:
+            step = ("Follow "+self.link+" to "+self.target if self.target else
+                    "Expand "+self.expand if self.expand else "")
+            return "Read "+self.url+"\n"+step+"\nRender inline scripts offline. Find locally: "+self.phrase
         via = f' and follow "{self.link}" on this same host' if self.link else ''
         return (f"Read {self.url}{via}.\nFind locally: {self.phrase}\n"
                 "Public HTML only. Site sees up to two page requests. No forms or sign-in.")
@@ -73,6 +80,11 @@ def followup(text,previous):
     old=parse_site(previous)
     if not old:
         return None
+    if old.rendered:
+        step=(" then follow "+old.link+" to "+old.target if old.target else
+              " then expand "+old.expand if old.expand else "")
+        new="Render "+old.url+step+" then find "+m[1]
+        return new if parse_site(new) else None
     via="open "+old.link+" then " if old.link else ""
     new="On "+old.url+" "+via+"find "+m[1]
     return new if parse_site(new) else None
@@ -81,6 +93,24 @@ def followup(text,previous):
 def parse_site(text):
     if not text or len(text)>320 or not text.isascii() or not text.isprintable():
         return None
+    if re.match(r"(?i)^(?:please )?render\b",text):
+        text = re.sub(r"(?<=[a-zA-Z]) dot (?=[a-zA-Z])",".",text,flags=re.I)
+    # Explicit opt-in. A link label alone never authorizes a second GET.
+    if re.match(r"(?i)^(?:please )?render\b",text):
+        m = re.fullmatch(rf"(?i)(?:please )?render ({HOST})(?: then (?:expand ({TERM}?)|follow ({TERM}?) to ({HOST})))? (?:then|and) {ASK} ({TERM})[.?!]?",text)
+        if not m or SENSITIVE.search(text) or INJECTION.search(text):
+            raise AssistantError("Try Render docs.python.org/3/ and find Python.")
+        host,expand,label,target,phrase=m.groups()
+        from rendered_site import allowed
+        def exact(raw):
+            host,_,path=re.sub("^https://","",raw,flags=re.I).partition("/")
+            url="https://"+host.lower()+"/"+path
+            allowed(url)
+            return url
+        url=exact(host)
+        if (target and allowed(exact(target)).hostname!=allowed(url).hostname) or RISK.search(label or expand or ""):
+            raise AssistantError("Use a safe control and the same reviewed host.")
+        return Request(url,label or "",phrase,True,expand or "",exact(target) if target else "")
     text = normalize_site(text)
     text = re.sub(r"(?<=[a-zA-Z0-9]) dot (?=[a-zA-Z])",".",text,flags=re.I)
     m = re.fullmatch(rf"on ({HOST}),? (?:(?:open|follow) ({TERM}?) (?:then|and) )?{ASK} ({TERM})[.?!]?",text,re.I)
@@ -116,6 +146,9 @@ def follow(s,v,label):
 
 
 def search(request,stop,progress,fixtures=None):
+    if request.rendered:
+        from rendered_site import render
+        return render(request,stop,progress,fixtures)
     if stop.is_set():
         raise AssistantError("Stopped before opening.")
     s=Session("Read public page",(request.url,),stop,fixtures=fixtures,

@@ -518,3 +518,23 @@ Files are UTF-8 in **Stark Notes** beside the launcher. Use a simple name of up 
 Stark shows the .txt extension if omitted. Other folders, replacement, append and
 sensitive content are unsupported. Stop cannot undo an in-flight write. An interrupted
 file may be empty or incomplete. Check the reported path before retrying.
+
+## Read a rendered public page
+
+Try **Render docs.python.org/3/ and find Python**. Review the page address and
+press **Run reviewed task**. Then try **Save that as reading.txt** to review the
+exact source and excerpt. A follow-up like **Now find tutorial there** requires
+a fresh review. No personal tabs, browser cookies or signed-in profiles are used.
+
+The opt-in Render mode takes one public HTTPS HTML snapshot and runs its inline
+scripts offline in a new sandboxed Edge session. Search happens locally. For a
+single disclosure, use **Render gallery.invalid then expand Hours then find
+opening hours**. For a link, use **Render gallery.invalid then follow Visit to
+gallery.invalid/visit/ then find opening hours**. These gallery examples use
+test-only addresses. Substitute a real page and its exact visible label. A link
+must match both the reviewed same-host URL and label before a second GET.
+
+Only plain UTF-8 HTML up to 1.5 MB is supported. Redirects, authentication,
+downloads and form submission are unsupported. External scripts, live data
+requests and stylesheets are blocked. Text may differ from the connected site.
+Stop prevents subsequent steps but cannot retract an already issued request.

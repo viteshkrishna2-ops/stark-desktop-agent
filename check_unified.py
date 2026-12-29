@@ -18,6 +18,7 @@ def check(launcher):
     import tkinter as tk
     check_talk(launcher)
     check_notes(launcher)
+    check_rendered(launcher)
     check_site(launcher)
     check_agenda(launcher)
     check_single_review(launcher)
@@ -496,6 +497,90 @@ def check_notes(launcher):
                 create("hours.txt",expected)
                 assert browser.call_count==2
                 print("Result follow-up verified without refetch",flush=True)
+    finally:
+        root.after_cancel(app.timer)
+        root.destroy()
+
+
+def check_rendered(launcher):
+    import tkinter as tk
+    import site_search
+    import tempfile
+    from pathlib import Path
+    import new_note
+    from threading import Event
+    root=tk.Tk()
+    root.withdraw()
+    app=launcher(root)
+    url="https://gallery.invalid/"
+    target=url+"visit/"
+    pages={url:"""<a href="/visit/">Visit</a><details><summary>Hours</summary><p></p></details>
+        <script>document.querySelector('details').ontoggle=()=>{
+          document.querySelector('p').textContent='Opening hours today 9 to 5'
+        }</script>""",target:"""<p></p><script>setTimeout(()=>{
+        document.querySelector('p').textContent='Opening hours today 9 to 5'},200)</script>"""}
+    def offline(request,stop,progress):
+        return site_search.search(request,stop,progress,fixtures=pages)
+    task="Render gallery.invalid then expand Hours then find opening hours"
+    link="Render gallery.invalid then follow Visit to gallery.invalid/visit/ then find opening hours"
+    try:
+        with tempfile.TemporaryDirectory(dir=Path(__file__).absolute().parent/"build") as tmp, \
+                patch.object(new_note,"ROOT",Path(tmp)/"Stark Notes"), \
+                patch(launcher.__module__+".site_search",side_effect=offline):
+            for goal,source in [(task,url),(link,target)]:
+                t=monotonic()
+                app.goal.set(goal)
+                app.begin()
+                wait(root,lambda:app.pending,5)
+                assert app.pending.rendered and source in app.status.get()
+                app.run_button.invoke()
+                wait(root,lambda:app.entry.cget("state")=="normal",55)
+                assert app.dialogue.result=="Page match from "+source+"\nOpening hours today 9 to 5",app.status.get()
+                print("Rendered",source,round(monotonic()-t,3),"s",flush=True)
+            result=app.dialogue.result
+            app.goal.set("Save that as visit.txt")
+            app.begin()
+            wait(root,lambda:app.pending,5)
+            assert app.pending.body==result and not app.pending.path.exists()
+            app.run_button.invoke()
+            wait(root,lambda:app.entry.cget("state")=="normal",5)
+            assert (new_note.ROOT/"visit.txt").read_bytes()==result.encode()
+        # Replace the node at the second observation, keeping its label and URL.
+        from playwright.sync_api import Page
+        pause=Page.wait_for_timeout
+        replaced=[]
+        def change(page,ms):
+            if ms==150 and not replaced:
+                page.evaluate("()=>{let a=document.querySelector('a'); a.replaceWith(a.cloneNode(true))}")
+                replaced.append(True)
+            return pause(page,ms)
+        with patch.object(Page,"wait_for_timeout",change):
+            try:
+                offline(site_search.parse_site(link),Event(),lambda _:None)
+            except site_search.AssistantError as exc:
+                assert replaced and "changed" in str(exc)
+            else:
+                raise AssertionError("Replacement accepted")
+        for markup,reason in [
+                ('<a href="/wrong/">Visit</a>',"differs"),
+                ('<input type=password><p>Opening hours</p>',"sign-in")]:
+            try:
+                site_search.search(site_search.parse_site(link),Event(),lambda _:None,fixtures={url:markup})
+            except site_search.AssistantError as exc:
+                assert reason in str(exc),str(exc)
+            else:
+                raise AssertionError("Unsafe control accepted")
+        stop=Event()
+        def cancel(msg):
+            if msg.startswith("Source verified"):
+                stop.set()
+        try:
+            site_search.search(site_search.parse_site(link),stop,cancel,fixtures={url:pages[url]})
+        except site_search.AssistantError as exc:
+            assert stop.is_set() and "Stopped" in str(exc)
+        else:
+            raise AssertionError("Stop ignored")
+        print("Rendered note, stale link, wrong destination, Stop and login guards passed",flush=True)
     finally:
         root.after_cancel(app.timer)
         root.destroy()
