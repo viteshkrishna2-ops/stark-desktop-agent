@@ -498,3 +498,23 @@ links, scroll, expand sections, or select observed evidence. No dynamic
 scripts, authentication, forms, sending, external hosts or file downloads.
 The displayed excerpt is evidence from the page, not a guarantee that the
 entire goal was solved. Normal per-step review remains available.
+
+## Create a new local text file
+
+Open Stark and type or dictate a task. Choose **Plan** and check the full
+path and exact text before pressing **Create reviewed file** within 90 seconds.
+
+- Create a new text note "Bring the timetable" and save it as Friday.txt
+- Write a note saying Plan the demo and save it as demo dot text
+- On python.org find programming and save as research.txt
+- After a verified site search or Calculator answer, say **Save that as summary.txt**.
+
+For website tasks, review the public page access first. Stark shows the matched
+excerpt and source before asking to create the file. A follow-up uses the last
+verified result without another fetch. Spoken requests still require file review.
+
+Files are UTF-8 in **Stark Notes** beside the launcher. Use a simple name of up to
+48 letters, digits, spaces, underscores or hyphens starting with a letter or digit.
+Stark shows the .txt extension if omitted. Other folders, replacement, append and
+sensitive content are unsupported. Stop cannot undo an in-flight write. An interrupted
+file may be empty or incomplete. Check the reported path before retrying.

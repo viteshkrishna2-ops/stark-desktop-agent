@@ -48,5 +48,5 @@ class Dialogue:
 
     def finished(self, message):
         # Only explicit observed results may be answered conversationally.
-        if message.startswith(("Calculator result verified:","Page match from https://")) or re.fullmatch(r"\d+/\d+ verified\. No further actions\.",message):
+        if message.startswith(("Saved and verified ","Calculator result verified:","Page match from https://")) or re.fullmatch(r"\d+/\d+ verified\. No further actions\.",message):
             self.result=message

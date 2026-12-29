@@ -8,6 +8,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
+from new_note import Note, ReadNote, parse_note, from_result, save
 from workflow import parse
 from site_search import Request as SiteRequest, parse_site, search as site_search
 from agenda_adapter import compound, propose
@@ -122,6 +123,7 @@ class Launcher:
         self.cancel = threading.Event()
         self.pending = None
         self.dialogue = Dialogue()
+        self.note_deadline = 0
         root.title("Stark   /   Local assistant")
         root.attributes("-topmost", True)
         root.configure(bg="#15191e")
@@ -304,6 +306,7 @@ class Launcher:
         self.next.configure(state="disabled")
         self.next.pack_forget()
         self.run_button.pack_forget()
+        self.run_button.configure(text="Run reviewed task")
         self.finish = None
         self.voice.configure(text="Dictate")
         self.voice_run.configure(text="Speak and run")
@@ -334,11 +337,12 @@ class Launcher:
         except AssistantError as exc:
             self.status.set(str(exc))
             return
+        previous = self.dialogue.result
         self.dialogue.set_goal(goal)
         self.status.set("Planning locally...")
         def work():
             try:
-                result = parse_site(goal) or (propose(goal,token) if compound(goal) else plan(goal,token))
+                result = parse_note(goal,previous) or parse_site(goal) or (propose(goal,token) if compound(goal) else plan(goal,token))
             except Exception as exc:
                 result = str(exc)
             self.events.put((token,result))
@@ -350,6 +354,8 @@ class Launcher:
             self.stop()
         while not self.events.empty():
             token,result = self.events.get_nowait()
+            if token is self.cancel and token.is_set() and isinstance(result,dict) and result.get("file"):
+                self.status.set("Stopped. "+result["message"])
             if token is self.cancel and not token.is_set():
                 if isinstance(result,dict):
                     if "heard" in result:
@@ -381,7 +387,11 @@ class Launcher:
                             self.status.set("Check the transcript before planning.")
                     else:
                         self.status.set("No speech recognized.")
-                elif isinstance(result,SiteRequest):
+                elif isinstance(result,(Note,ReadNote,SiteRequest)):
+                    self.entry.configure(state="normal")
+                    self.note_deadline = time.monotonic()+90
+                    if isinstance(result,Note):
+                        self.run_button.configure(text="Create reviewed file")
                     self.pending = result
                     self.status.set(result.review())
                     self.run_button.pack(side="left",pady=(8,0))
@@ -447,8 +457,35 @@ class Launcher:
 
     def start_run(self):
         proposal = self.pending
-        if isinstance(proposal,SiteRequest):
-            if self.cancel.is_set() or parse_site(self.dialogue.goal)!=proposal:
+        if isinstance(proposal,(Note,ReadNote)) and time.monotonic()>=self.note_deadline:
+            self.reset_task()
+            self.status.set("Note review expired. Plan again.")
+            return
+        if isinstance(proposal,Note):
+            if self.cancel.is_set():
+                return
+            token = self.cancel
+            self.pending = None
+            self.run_button.pack_forget()
+            self.run_button.configure(text="Run reviewed task")
+            self.entry.configure(state="disabled")
+            self.dialogue.started()
+            self.status.set("Creating and verifying "+str(proposal.path))
+            def write_note():
+                try:
+                    msg = save(proposal,token)
+                except AssistantError as exc:
+                    msg = str(exc)
+                except Exception:
+                    msg = "Save uncertain. Inspect "+str(proposal.path)
+                self.events.put((token,{"message":msg,"final":True,"file":True}))
+            self.worker = threading.Thread(target=write_note,daemon=False)
+            self.worker.start()
+            return
+        if isinstance(proposal,(SiteRequest,ReadNote)):
+            combined = isinstance(proposal,ReadNote)
+            expected = parse_note(self.dialogue.goal) if combined else parse_site(self.dialogue.goal)
+            if self.cancel.is_set() or expected!=proposal:
                 self.stop()
                 return
             token = self.cancel
@@ -460,7 +497,10 @@ class Launcher:
                 def update(msg):
                     self.events.put((token,{"message":msg}))
                 try:
-                    msg = site_search(proposal,token,update)
+                    msg = site_search(proposal.site if combined else proposal,token,update)
+                    if combined and msg.startswith("Page match from https://"):
+                        self.events.put((token,from_result(proposal.name,msg)))
+                        return
                 except AssistantError as exc:
                     msg = "Paused. "+str(exc)
                 except Exception:

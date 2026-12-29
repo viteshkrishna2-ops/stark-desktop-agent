@@ -10,3 +10,4 @@ StarkSpeech.exe
 build/
 dist/
 *.spec
+/Stark Notes/

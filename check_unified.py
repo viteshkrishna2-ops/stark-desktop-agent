@@ -17,6 +17,7 @@ def wait(root, condition, timeout=60):
 def check(launcher):
     import tkinter as tk
     check_talk(launcher)
+    check_notes(launcher)
     check_site(launcher)
     check_agenda(launcher)
     check_single_review(launcher)
@@ -431,4 +432,70 @@ def check_talk(launcher):
         app.stop()
         for callback in root.tk.call("after","info"):
             root.after_cancel(callback)
+        root.destroy()
+
+
+def check_notes(launcher):
+    import tkinter as tk
+    import tempfile
+    from pathlib import Path
+    import new_note
+    import site_search
+
+    root=tk.Tk()
+    root.withdraw()
+    app=launcher(root)
+    base="https://gallery.invalid/"
+    pages={base:'<a href="/visit/">Visit</a>',base+"visit/":'<p>Opening hours are 9 to 5.</p>'}
+    def offline(request,stop,progress):
+        assert request.url==base
+        return site_search.search(request,stop,progress,fixtures=pages)
+    def submit(goal):
+        app.goal.set(goal)
+        app.begin()
+        wait(root,lambda:app.pending,6)
+    def create(name,expected):
+        path=folder/name
+        assert str(path) in app.status.get() and expected in app.status.get() and not path.exists()
+        app.run_button.invoke()
+        wait(root,lambda:app.entry.cget("state")=="normal",6)
+        assert app.status.get()=="Saved and verified "+str(path),app.status.get()
+        assert path.read_bytes()==expected.encode("utf-8")
+    scratch=Path(__file__).absolute().parent/"build"
+    scratch.mkdir(exist_ok=True)
+    try:
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp, patch(launcher.__module__+".site_search",side_effect=offline) as browser:
+            folder=Path(tmp)/"Stark Notes"
+            with patch.object(new_note,"ROOT",folder):
+                app.queue_spoken("Create a note saying Plan the demo and save it as demo dot text")
+                wait(root,lambda:app.pending,6)
+                app.stop()
+                assert not folder.exists()
+                t=monotonic()
+                submit('Write a new text note "Plan the demo" and save as demo.txt')
+                create("demo.txt","Plan the demo")
+                print("Note to disk",round(monotonic()-t,3),"s",flush=True)
+                submit("Save a note saying Different as demo.txt")
+                app.run_button.invoke()
+                wait(root,lambda:app.entry.cget("state")=="normal",6)
+                assert "Nothing overwritten" in app.status.get() and (folder/"demo.txt").read_bytes()==b"Plan the demo"
+                search="On gallery.invalid open Visit then find opening hours"
+                t=monotonic()
+                submit(search+" and save as visit.txt")
+                assert not browser.called
+                app.run_button.invoke()
+                wait(root,lambda:isinstance(app.pending,new_note.Note),65)
+                expected=app.pending.body
+                assert base+"visit/" in expected and "9 to 5" in expected
+                create("visit.txt",expected)
+                print("Edge match to disk",round(monotonic()-t,3),"s",flush=True)
+                submit(search)
+                app.run_button.invoke()
+                wait(root,lambda:app.entry.cget("state")=="normal",65)
+                submit("Save that as hours.txt")
+                create("hours.txt",expected)
+                assert browser.call_count==2
+                print("Result follow-up verified without refetch",flush=True)
+    finally:
+        root.after_cancel(app.timer)
         root.destroy()
