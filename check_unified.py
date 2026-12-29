@@ -20,6 +20,7 @@ def check(launcher):
     check_notes(launcher)
     check_draft(launcher)
     check_documents(launcher)
+    check_documents(launcher,word=True)
     check_rendered(launcher)
     check_site(launcher)
     check_agenda(launcher)
@@ -684,7 +685,7 @@ def check_draft(launcher):
         root.destroy()
 
 
-def check_documents(launcher,live=False):
+def check_documents(launcher,live=False,word=False):
     import tkinter as tk
     import tempfile
     from pathlib import Path
@@ -707,18 +708,24 @@ def check_documents(launcher,live=False):
     scratch.mkdir(exist_ok=True)
     try:
         with tempfile.TemporaryDirectory(dir=scratch) as tmp, patch.object(new_note,"ROOT",Path(tmp)):
-            src=Path(tmp)/"brief.md"
-            data="Workshop planning\nVenue is Room B.\nLunch is optional.\nDeadline is Friday.\nMira owns the schedule.\nBudget is ten dollars."
-            src.write_bytes(data.encode())
+            from word_fixture import LINES,sample
+            src=Path(tmp)/("brief.docx" if word else "brief.md")
+            prefix="P" if word else "L"
+            data="\n".join(LINES)
+            original=sample() if word else data.encode()
+            src.write_bytes(original)
+            plan_task("Find deadline in "+src.name+" and save as cancelled.txt")
+            app.stop()
+            assert not app.pending and not (Path(tmp)/"cancelled.txt").exists()
             t=monotonic()
-            plan_task("Find deadline in brief.md")
+            plan_task("Find deadline in "+src.name)
             assert str(src) in app.status.get()
             approve()
-            assert app.dialogue.result.endswith("L4: Deadline is Friday."),app.status.get()
-            print("Exact excerpt",round(monotonic()-t,3),"s",flush=True)
+            assert app.dialogue.result.endswith(prefix+"4: Deadline is Friday."),app.status.get()
+            print(src.suffix,"Exact excerpt",round(monotonic()-t,3),"s",flush=True)
             plan_task("Now find venue in it")
             approve()
-            assert app.dialogue.result.endswith("L2: Venue is Room B."),app.status.get()
+            assert app.dialogue.result.endswith(prefix+"2: Venue is Room B."),app.status.get()
             expected=app.dialogue.result
             plan_task("Save that as venue.txt")
             assert isinstance(app.pending,document_read.Copy)
@@ -726,23 +733,23 @@ def check_documents(launcher,live=False):
             assert (Path(tmp)/"venue.txt").read_bytes()==expected.encode(),app.status.get()
             t=monotonic()
             if live:
-                plan_task("Summarize brief.md and save as summary.txt")
+                plan_task("Summarize "+src.name+" then save as summary.txt")
                 approve()
             else:
                 with patch.object(document_read,"read",side_effect=partial(document_read.read,selector=lambda rows:[1,2,3])):
-                    plan_task("Summarize brief.md and save as summary.txt")
+                    plan_task("Summarize "+src.name+" then save as summary.txt")
                     approve()
             assert isinstance(app.pending,document_read.Copy),app.status.get()
             out=Path(tmp)/"summary.txt"
             expected=app.pending.body
-            assert not out.exists() and "L4: Deadline is Friday." in expected
+            assert not out.exists() and prefix+"4: Deadline is Friday." in expected
             for line in expected.splitlines()[1:]:
                 n,body=line.split(": ",1)
                 assert data.splitlines()[int(n[1:])-1]==body
             approve()
-            assert out.read_bytes()==expected.encode() and src.read_bytes()==data.encode()
+            assert out.read_bytes()==expected.encode() and src.read_bytes()==original
             print("Reviewed summary to disk",round(monotonic()-t,3),"s, local model" if live else "s, fixture selector",flush=True)
-            plan_task("Find deadline in brief.md and save as stale.txt")
+            plan_task("Find deadline in "+src.name+" and save as stale.txt")
             approve()
             src.write_bytes(b"Changed")
             approve()

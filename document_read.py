@@ -10,9 +10,10 @@ import os
 from pathlib import Path
 import re
 import new_note
+import word_reader
 from web_plan import AssistantError, SENSITIVE, INJECTION, MODEL
 
-NAME = r'[a-zA-Z0-9][a-zA-Z0-9 _-]{0,47}\.(?:txt|md)'
+NAME = r'[a-zA-Z0-9][a-zA-Z0-9 _-]{0,47}\.(?:txt|md|docx)'
 MAX_BYTES = 32768
 
 
@@ -29,6 +30,8 @@ class Source:
                 "Select up to three verbatim lines using local Ollama.")
         if self.preview:
             mode="Show the first three nonblank lines locally."
+        if self.path.suffix.lower()==".docx":
+            mode=mode.replace("lines","paragraphs")+" Body text only, including table cells."
         return ("Read only "+str(self.path)+"\n"+mode+
                 ("\nReview before creating "+str(new_note.destination(self.output)) if self.output else ""))
 
@@ -42,8 +45,9 @@ def inspect(path,stop,proof=None,hold=None):
     """Open only the final component after pinning all ancestors. Plan reads metadata only."""
     guard(stop)
     if os.name!="nt" or path.parent!=new_note.ROOT or not re.fullmatch(NAME,path.name,re.I|re.ASCII):
-        raise AssistantError("Choose one .txt or .md file in Stark Notes.")
+        raise AssistantError("Choose one .txt, .md or .docx file in Stark Notes.")
     new_note.destination(path.stem+".txt")
+    limit=word_reader.MAX_PACKAGE if path.suffix.lower()==".docx" else MAX_BYTES
     kernel=c.WinDLL("kernel32",use_last_error=True)
     if not re.fullmatch(r"[A-Za-z]:",path.drive) or kernel.GetDriveTypeW(path.anchor)!=3:
         raise AssistantError("Local fixed drive required.")
@@ -63,8 +67,8 @@ def inspect(path,stop,proof=None,hold=None):
             if not kernel.GetFileInformationByHandle(h,c.byref(info)):
                 raise AssistantError("File identity unavailable.")
             if (info[0] & (0x400|0x10|0x1000|0x40000|0x400000) or info[10]!=1
-                    or info[8] or not 0<info[9]<=MAX_BYTES or kernel.GetFileType(h)!=1):
-                raise AssistantError("Use a nonempty, local, unlinked file up to 32 KiB.")
+                    or info[8] or not 0<info[9]<=limit or kernel.GetFileType(h)!=1):
+                raise AssistantError("Use a nonempty, local, unlinked file within the size limit (DOCX 2 MiB, text 32 KiB).")
             buf=c.create_unicode_buffer(32768)
             if not kernel.GetFinalPathNameByHandleW(h,buf,len(buf),0) or buf.value!="\\\\?\\"+str(path):
                 raise AssistantError("Use the exact file name and case, without aliases.")
@@ -75,7 +79,7 @@ def inspect(path,stop,proof=None,hold=None):
         if stamp!=proof:
             raise AssistantError("Source changed. Review it again.")
         guard(stop)
-        data=c.create_string_buffer(MAX_BYTES+1)
+        data=c.create_string_buffer(stamp[7]+1)
         size=w.DWORD()
         if (not kernel.ReadFile(h,data,len(data),c.byref(size),None)
                 or size.value!=stamp[7] or identity()!=stamp):
@@ -87,7 +91,7 @@ def inspect(path,stop,proof=None,hold=None):
 def parse_source(goal,stop,prior=None,last=None):
     if len(goal)>360 or not goal.isprintable():
         return None
-    text=re.sub(r'(?i) dot (txt|md|text)\b',lambda m:"."+("txt" if m[1].lower()=="text" else m[1].lower()),goal)
+    text=re.sub(r'(?i) dot (txt|md|docx|text)\b',lambda m:"."+("txt" if m[1].lower()=="text" else m[1].lower()),goal)
     preview=bool(re.match(r"(?i)^(?:(?:please|now) )?(?:read|show) ",text))
     m=re.fullmatch(r'(?i)(?:(?:please|now) )?(?:summari[sz]e |read |show |(?:find|extract) "?([a-z0-9][a-z0-9 ,_-]{0,59})"? (?:in|from) )'
                    rf'(?:the file |stark notes )?({NAME}|it|that file|my last note)'
@@ -169,16 +173,22 @@ def copy_of(note,evidence):
 def read(job,stop,progress,selector=select):
     progress("Reading "+job.path.name)
     data=inspect(job.path,stop,job.proof)
-    try:
-        text=data.decode("utf-8-sig").replace("\r\n","\n")
-    except UnicodeError as exc:
-        raise AssistantError("Only UTF-8 text is supported.") from exc
+    word=job.path.suffix.lower()==".docx"
+    if word:
+        progress("Checking package and reading Word body paragraphs locally")
+        text=word_reader.extract(data,lambda:guard(stop))
+    else:
+        try:
+            text=data.decode("utf-8-sig").replace("\r\n","\n")
+        except UnicodeError as exc:
+            raise AssistantError("Only UTF-8 text is supported.") from exc
     if (not text.replace("\n","").isprintable() or INJECTION.search(text) or SENSITIVE.search(text)):
         raise AssistantError("Unsupported or sensitive document. Nothing extracted.")
     rows={i:s for i,s in enumerate(text.split("\n"),1) if s.strip()}
     if not rows:
         raise AssistantError("No text to read.")
     guard(stop)
+    candidates=rows
     if job.preview:
         chosen=list(rows)[:3]
         label="Preview "+str(len(chosen))+" of "+str(len(rows))
@@ -189,21 +199,44 @@ def read(job,stop,progress,selector=select):
         label="Matches "+str(min(len(chosen),3))+" of "+str(len(chosen))
         chosen=chosen[:3]
     else:
+        label="Key paragraphs" if word else "Key lines"
         if len(rows)>60 or len(text)>4500:
-            raise AssistantError("Summary limit is 60 nonblank lines and 4500 characters. Try Find.")
-        progress("Local Ollama is selecting source lines" if len(rows)>3 else "Checking source lines")
+            if not word:
+                raise AssistantError("Summary limit is 60 nonblank lines and 4500 characters. Try Find.")
+            # Keep explicit decisions and a spread of paragraphs across the document.
+            keys=list(rows)
+            priority=[i for i in keys if re.search(r"(?i)\b(deadline|decision|due date|agreed|action item)\b",rows[i])]
+            spread=[keys[j*(len(keys)-1)//23] for j in range(24)]
+            candidates={}
+            for i in dict.fromkeys(priority+spread+keys):
+                if len(candidates)>=60:
+                    break
+                if len(rows[i])<=170 and sum(map(len,candidates.values()))+len(rows[i])<=4400:
+                    candidates[i]=rows[i]
+            if not candidates:
+                raise AssistantError("Paragraphs too long for a short summary. Try Find.")
+            label=f"Sampled {len(candidates)} of {len(rows)} paragraphs"
+        progress("Local Ollama is selecting source lines" if len(candidates)>3 else "Checking source lines")
         guard(stop)
-        chosen=selector(rows.copy()) if len(rows)>3 else list(rows)
-        label="Key lines"
+        chosen=selector(candidates.copy()) if len(candidates)>3 else list(candidates)
     guard(stop)
     if (not isinstance(chosen,list) or not 1<=len(chosen)<=3 or
-            any(type(i)!=int or i not in rows for i in chosen) or len(set(chosen))!=len(chosen)):
+            any(type(i)!=int or i not in candidates for i in chosen) or len(set(chosen))!=len(chosen)):
         raise AssistantError("Unverified line selection. Try Find.")
     if not job.phrase and not job.preview:
-        important=[i for i,line in rows.items() if re.search(r"(?i)\b(deadline|decision|due date|agreed|action item)\b",line)]
+        important=[i for i,line in candidates.items() if re.search(r"(?i)\b(deadline|decision|due date|agreed|action item)\b",line)]
         if important and not set(chosen).intersection(important):
             chosen=chosen[:2]+important[:1]
-    body="Source "+job.path.name+" | "+label+"\n"+"\n".join(f"L{i}: {rows[i]}" for i in sorted(chosen))
+    def excerpt(i):
+        value=rows[i]
+        if word and len(value)>170:
+            match=re.search(re.escape(job.phrase),value,re.I) if job.phrase else None
+            if job.phrase and not match:
+                raise AssistantError("Cannot verify exact match position.")
+            start=max(0,match.start()-65) if match else 0
+            return f"P{i}[{start+1}-{min(len(value),start+170)}]: "+value[start:start+170]
+        return ("P" if word else "L")+str(i)+": "+value
+    body="Source "+job.path.name+" | "+label+"\n"+"\n".join(excerpt(i) for i in sorted(chosen))
     if len(body)>650:
         raise AssistantError("Selected lines exceed the note limit. Try a narrower match.")
     evidence=Evidence(job,hashlib.sha256(data).digest(),body)

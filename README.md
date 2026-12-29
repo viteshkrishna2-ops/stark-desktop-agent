@@ -565,10 +565,12 @@ the hidden launcher. A foreground Notepad run is still needed on each target bui
 ## Read one file in Stark Notes
 
 Use an exact filename, including case, in the **Stark Notes** folder beside
-the launcher. Only local UTF-8 .txt or .md files up to 32 KiB are supported.
+the launcher. Supported files include UTF-8 .txt or .md up to 32 KiB and simple .docx up to 2 MiB.
 Stark checks metadata for the named file while planning. Review the full path
 before running. No folder search or reading other files is needed.
 
+- Find deadline in Agenda.docx
+- Summarize Agenda.docx then save as outline.txt
 - Read Brief.txt
 - Find deadline in Brief.txt
 - Now find venue in it
@@ -588,3 +590,20 @@ note limit. Sensitive or instruction-like text can be refused. After reviewing
 a new output path and its content, Stark checks the source again before saving.
 A changed, linked, unavailable or ambiguous file requires a fresh plan.
 Existing files are never replaced.
+
+### Word documents
+
+Stark reads the main body including table paragraphs in document order.
+P4 means the fourth paragraph, counting blank paragraphs. For long passages,
+P4[11-180] gives the inclusive character range starting at 1. Inline tabs
+and breaks become spaces. Headers, footers, comments, images and layout are
+outside the result. Page numbers are unavailable. Image-only files need OCR.
+
+Word limits are 96 package parts, 8 MiB total expanded size, 2 MiB per part,
+1000 paragraphs and 64000 characters. For a longer summary input Stark
+samples up to 60 short paragraphs and reports the sample size. Use Find
+to locate specific wording across all supported paragraphs.
+
+Word does not need to be installed. No archive files are unpacked to disk.
+Encrypted documents, macros, external relationships, tracked changes, fields
+and some complex templates are rejected. PDF is unsupported.
