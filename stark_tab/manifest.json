@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Stark · Share this tab",
+  "version": "1.0.0",
+  "description": "Connect only the tab you select to the local Stark review window.",
+  "action": {"default_title": "Share this tab with Stark", "default_popup": "popup.html"},
+  "background": {"service_worker": "worker.js"},
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*"]
+}

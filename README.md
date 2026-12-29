@@ -80,6 +80,100 @@ Stark turns a short dictated line into a quoted draft for manual review.
 Check the exact words and punctuation before approving. Type quotes yourself
 when using the task field. File access, copying and typing require review.
 
+## Live browser tasks
+
+Open **Stark** from the same desktop shortcut. Choose **Browser** or type or say
+**Browser on Python docs, open Tutorial in a new tab then scroll down then
+find Whetting Your Appetite then switch to tab 1**. Review the URL and goal
+before choosing **Connect**. A blank goal offers a page inspection.
+
+### Isolated Edge
+
+The default live mode starts a fresh Edge context. It uses the existing
+browser dependencies from `requirements-browser.txt`. The browser is visible
+during normal use. Test pages and examples include the following.
+
+| Start page | Task |
+| --- | --- |
+| https://docs.python.org/3/ | Search for dataclasses then find Data Classes |
+| https://docs.python.org/3/ | Take me to the reference for the standard library then find The Python Standard Library |
+| https://www.selenium.dev/selenium/web/dynamic.html | Click Reveal a new input then type "Stark demo" into revealed |
+
+Stark observes controls again after every action. It resolves visible labels
+locally and requires a unique target or equivalent link destination. A free-form
+clause can use local Ollama to suggest one observed link or button. The model
+receives the clause, URL, earlier step labels and candidate labels. It never
+generates scripts, selectors, destinations, form values or evidence. Read
+the proposal and choose **Approve step** for each action. Type an explicit
+**find** clause to verify expected text in the rendered document.
+
+Use **Open [link label] in a new tab**, then use the numbered tab picker to
+review a switch. The picker lists up to five tabs created by this task.
+**Fill [label] with "[value]"** works on an empty text field or textarea.
+Stark verifies the value separately. **Search for [phrase]** requires a
+visible, simple GET search form with a single query name. A separate prompt
+shows the exact request before sending it. Reaching a search URL verifies
+navigation only. Check an excerpt to verify a specific result.
+
+Only use trusted public pages. Same-site scripts can run and react to input.
+In isolated Edge, JavaScript files with no query or one simple version
+parameter use a direct HTTPS GET to the same host with no cookies or
+redirects. Each file is limited to 8 MiB
+in transit and 16 MiB decoded. Eligible cacheable scripts can stay in
+memory for up to a minute during that session.
+The private context permits GET requests to the reviewed HTTPS host, blocks
+redirects, other hosts, WebSockets and service workers, and rejects unexpected
+popups and downloads. Some sites depend on these features. Embedded frames,
+logins, complex forms, file uploads and arbitrary JavaScript are outside this
+mode. The observer samples the first 1,200 candidate controls and 1,500
+text elements. It does not treat a missing sample as proof of absence.
+
+### Share one existing tab
+
+1. Choose **Browser → Share existing tab → Extension folder**. In Edge or
+   Chrome, open Manage extensions, enable Developer mode, choose **Load
+   unpacked**, and select that **stark_tab** folder. This is a one-time
+   manual setup. Keep the folder in place. Reload the extension after updates.
+2. Open a trusted public HTTPS page without query parameters. Enter a task
+   in Stark and choose **Connect**. Copy the one-time code within 90 seconds.
+3. Click the Stark extension on the exact tab, check its address, paste the
+   code and choose **Share this tab**. Keep that tab selected while working.
+   Review each action in the desktop panel. To change tabs, stop and share
+   the next one explicitly.
+
+This opt-in mode uses the browser's activeTab and scripting permissions and
+an ephemeral local connection on 127.0.0.1. The extension checks the original
+tab ID, active state and site on each request. It does not enumerate other
+tabs, activate another tab, read cookies or open a debugging port. Sharing
+provides the page title and URL, control descriptions, eligible links,
+field occupancy and requested text matches to Stark. Existing field text
+is not returned. The local model is disabled in this mode.
+
+The shared page keeps its normal browser session and network access.
+Avoid private or authenticated tabs. The site can react to field edits,
+clicks and navigation immediately. Detaching leaves that tab open.
+
+### Review, recovery and Stop
+
+Recognized sensitive controls such as Send, Submit, Buy and Pay require
+manual review directly on the site. Stark leaves them untouched. Ordinary
+actions also require approval. Check the site, target and exact values
+because a site may disguise a consequential action.
+
+Approvals expire after 60 seconds and are single-use. Sessions last up to
+10 minutes or 12 attempts. **Observe again** refreshes a stale target. If
+an action is uncertain, inspect the page and use **Review edited task**
+to continue from its actual state. Stark never retries an uncertain click
+or submission automatically. **Stop**, Esc or Ctrl+Shift+K invalidates the
+remaining plan and closes private Edge or disconnects sharing. An in-flight
+operation can finish. Completed actions cannot be undone.
+
+Run `python -B check_live_browser.py` in Stark's Windows environment for
+the offline launcher, stale-control, cancellation, tab and recovery checks.
+Adding `--public` also opens the public demo and documentation in isolated
+headless Edge and sends the fixed query **dataclasses**. These tests provide
+the reviews programmatically. They never attach to a personal browser.
+
 ## Find text on a public website
 
 Use **Speak and run** or type a request and press Enter. For example, try

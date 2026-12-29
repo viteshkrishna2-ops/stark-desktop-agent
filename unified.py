@@ -100,6 +100,9 @@ def plan(goal, stop, port=11434, planner=choose):
 
 
 def review(root, proposal):
+    from browser_window import BrowserRequest, Window as LiveBrowser
+    if isinstance(proposal,BrowserRequest):
+        return LiveBrowser(root,proposal)
     if proposal.windows:
         return WindowReview(root,proposal.task)
     if proposal.urls:
@@ -147,6 +150,8 @@ class Launcher:
                              cursor="hand2",padx=12,pady=6,font=("Segoe UI Semibold",10))
         button(top,"Stop   Esc",self.stop,"#9c2639","#ffffff").pack(side="right")
         button(top,"Start Ollama",self.server,p["bg"],"#bbc6cd").pack(side="right",padx=6)
+        self.browser_button=button(top,"Browser",self.browser)
+        self.browser_button.pack(side="right")
         row = tk.Frame(p,bg="#252b32",padx=6,pady=6)
         row.pack(fill="x",pady=(11,8))
         self.goal = tk.StringVar()
@@ -332,6 +337,16 @@ class Launcher:
         except Exception as exc:
             self.status.set(str(exc))
 
+    def browser(self):
+        from browser_window import BrowserRequest, browser_request
+        if self.talk_end or self.finish or (getattr(self,"worker",None) and self.worker.is_alive()):
+            self.status.set("Finish or stop the current task before opening the browser.")
+            return
+        try:
+            self.open(browser_request(request(self.goal.get())) or BrowserRequest(self.goal.get()))
+        except AssistantError as exc:
+            self.status.set(str(exc))
+
     def pick_file(self,event=None,choice=None):
         from tkinter import filedialog
         if self.talk_end or self.finish or (getattr(self,"worker",None) and self.worker.is_alive()):
@@ -388,6 +403,15 @@ class Launcher:
             self.status.set(str(exc))
             return
         last_note = self.last_note
+        from browser_window import browser_request
+        try:
+            browser=browser_request(request(goal))
+        except AssistantError as exc:
+            self.status.set(str(exc))
+            return
+        if browser:
+            self.open(browser)
+            return
         previous = self.dialogue.result
         evidence = self.evidence if self.evidence and previous==self.evidence.body else None
         self.evidence = evidence

@@ -1,0 +1,188 @@
+"""Opt-in Windows integration checks. --public also sends a public docs search for dataclasses."""
+from pathlib import Path
+from threading import Event,Timer
+from time import monotonic
+import sys
+import tkinter as tk
+from unittest.mock import patch
+
+from browser_agent import Agent,AssistantError
+from browser_live import Edge
+from browser_window import Window
+from check_unified import wait
+from unified import Launcher
+
+HOME="https://lab.invalid/"
+GUIDE=HOME+"guide/"
+FIXTURES={
+    HOME:"""<title>Test lab</title><a href="/guide/">Guide</a>
+    <button type="button" id="show">Show filter</button>
+    <button type="button" id="refresh">Refresh preview</button><output id="preview"></output>
+    <form method="get" action="/search"><label>Quick search<input type="search" name="q"></label>
+    <button type="submit">Submit</button></form><p id="area"></p>
+    <script>
+    show.onclick=()=>setTimeout(()=>area.innerHTML='<input aria-label="Filter">',900);
+    refresh.onclick=()=>setTimeout(()=>preview.textContent="Updated preview",280);
+    </script>""",
+    GUIDE:"""<title>Guide</title><h1>Tools reference</h1><div style="height:2400px"></div>""",
+    HOME+"search?q=pages":"<p>Found three pages.</p>"
+}
+DOCS="https://docs.python.org/3/"
+DEMO="https://www.selenium.dev/selenium/web/dynamic.html"
+
+
+def ui(public=False):
+    root=tk.Tk()
+    root.withdraw()
+    launcher=Launcher(root)
+    task=('Browser on Python docs, open Tutorial in a new tab then scroll down then '
+          'find "Whetting Your Appetite" then switch to tab 1 then search for "dataclasses" '
+          'then find "Data Classes"' if public else
+          'Browser on '+HOME+' click Show filter then enter "Stark test" into Filter')
+    launcher.goal.set(task)
+    launcher.begin()
+    panel=launcher.ui
+    assert isinstance(panel,Window)
+    def ready():
+        wait(root,lambda:not panel.busy,50)
+        assert panel.agent,panel.preview.get()
+    def execute():
+        assert panel.proposal,panel.preview.get()
+        print("Review",panel.proposal.label,flush=True)
+        panel.approve.invoke()
+        ready()
+    def transport(url,stop):
+        return Edge(url,stop,headless=True,fixtures=None if public else FIXTURES)
+    begin=monotonic()
+    try:
+        with patch("browser_window.Edge",side_effect=transport),patch("tkinter.messagebox.askyesno",return_value=False) as consent:
+            panel.start_btn.invoke()
+            assert not panel.agent
+            consent.return_value=True
+            panel.start_btn.invoke()
+            ready()
+            agent=panel.agent
+            print("Open to first review",round(monotonic()-begin,3),"s",flush=True)
+            if public:
+                for kind in ("new","down","find","switch","search","find"):
+                    assert panel.proposal and panel.proposal.kind==kind,panel.preview.get()
+                    if kind=="search":
+                        consent.return_value=False
+                        count=agent.attempts
+                        execute()
+                        assert agent.attempts==count and panel.proposal.kind=="search"
+                        consent.return_value=True
+                    previous=len(agent.results)
+                    execute()
+                    assert len(agent.results)==previous+1,panel.preview.get()
+                    print(agent.results[-1][1],"s",flush=True)
+                assert not panel.proposal and "data classes" in agent.results[-1][0].casefold(),panel.preview.get()
+                print("Public private-tab workflow",round(monotonic()-begin,3),"s",flush=True)
+            else:
+                panel.goal.set("Click unavailable")
+                panel.approve.invoke()
+                assert not agent.attempts
+                panel.change.invoke()
+                ready()
+                assert not panel.proposal and "No matching" in panel.preview.get(),panel.preview.get()
+                panel.goal.set('Click Show filter then enter "Stark test" into Filter')
+                panel.change.invoke()
+                ready()
+                execute()
+                execute()
+                assert len(agent.results)==2 and "Exact field" in agent.results[-1][0]
+                panel.goal.set('Click Refresh preview then find "Updated preview"')
+                panel.change.invoke()
+                ready()
+                execute()
+                execute()
+                assert len(agent.results)==4 and "Updated preview" in agent.results[-1][0]
+                panel.goal.set("Click Submit")
+                panel.change.invoke()
+                ready()
+                assert panel.proposal.kind=="manual" and panel.approve.cget("state")=="disabled"
+                panel.goal.set("Open Guide in a new tab")
+                panel.change.invoke()
+                ready()
+                execute()
+                assert panel.tabs.current()==1
+                panel.tabs.current(0)
+                panel.tab_goal(None)
+                ready()
+                execute()
+                assert panel.tabs.current()==0
+                print("Edit invalidation, missing-target recovery, dynamic fill, manual submit and tab picker passed",flush=True)
+            panel.stop()
+            assert agent.stop.is_set() and not panel.agent
+    finally:
+        panel.close()
+
+
+def lifecycle():
+    stop=Event()
+    t=Edge(HOME,stop,headless=True,fixtures=FIXTURES)
+    agent=Agent(t,"click Show filter")
+    try:
+        stale=agent.start()
+        t.active.evaluate("show.replaceWith(show.cloneNode(true))")
+        try:
+            agent.execute(stale)
+        except AssistantError as e:
+            assert "changed" in str(e),e
+        else:
+            raise AssertionError("A replacement control was accepted.")
+        assert not agent.attempts
+        t.active.evaluate("""()=>{document.getElementById("show").onclick=()=>{
+            window.count=(window.count||0)+1;
+            setTimeout(()=>area.innerHTML='<input aria-label="Filter">',1200)
+        }}""")
+        assert t.active.evaluate("window.count || 0")==0
+        step=agent.revise('click Show filter then type "Stop test" into Filter')
+        start=monotonic()
+        original=t.call
+        timer=Timer(.16,stop.set)
+        def observe_click(req):
+            result=original(req)
+            if req["op"]=="click" and result.get("sent"):
+                timer.start()
+            return result
+        t.call=observe_click
+        try:
+            agent.execute(step)
+        except AssistantError:
+            assert stop.is_set() and not agent.results and not agent.ticket
+        else:
+            raise AssertionError("Expected cancellation")
+        finally:
+            timer.cancel()
+        print("Click through cancellation",round(monotonic()-start,3),"s",flush=True)
+        t.active.wait_for_timeout(1350)
+        assert t.active.evaluate("window.count")==1
+        assert t.active.locator('[aria-label=Filter]').input_value()==""
+    finally:
+        agent.close()
+
+
+def dynamic():
+    a=Agent(Edge(DEMO,Event(),headless=True),'click Reveal a new input then type "Stark demo" into revealed')
+    try:
+        start=monotonic()
+        step=a.start()
+        assert step.kind=="click"
+        a.execute(step)
+        step=a.plan()
+        assert step.kind=="fill"
+        a.execute(step)
+        assert a.plan() is None
+        assert a.transport.active.locator("#revealed").input_value()=="Stark demo"
+        print("Live delayed reveal and fill",round(monotonic()-start,3),"s",flush=True)
+    finally:
+        a.close()
+
+
+if __name__=="__main__":
+    ui()
+    lifecycle()
+    if sys.argv[1:]==["--public"]:
+        dynamic()
+        ui(public=True)
