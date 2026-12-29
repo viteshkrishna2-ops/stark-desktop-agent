@@ -17,7 +17,7 @@ class PDFTests(unittest.TestCase):
                                                 "Deadline is Friday.\nMira owns the schedule.\nBudget is ten dollars."])
 
     def test_refusals(self):
-        for options,reason in [({"image":True},"OCR not available"),({"active":True},"attachments"),
+        for options,reason in [({"image":True},"using OCR"),({"active":True},"attachments"),
                                ({"opening":True},"actions"),({"encrypted":True},"Encrypted"),({"extra_pages":31},"limit"),
                                ({"lines":["a"*17000]},"limit")]:
             with self.subTest(options=list(options)),self.assertRaisesRegex(AssistantError,reason):
@@ -56,3 +56,9 @@ class PDFTests(unittest.TestCase):
             result=document_read.read(job,Event(),lambda _:None)
             self.assertIn("without text",result.body)
             self.assertIn("p1 L1: Room B",result.body)
+
+    def test_ocr_requires_safe_scan(self):
+        for options,reason in [({},"Text layer present"),({"image":True,"extra_pages":3},"three"),
+                               ({"image":True,"active":True},"attachments")]:
+            with self.assertRaisesRegex(AssistantError,reason):
+                pdf_reader.extract(sample(**options),lambda:None,ocr=True)

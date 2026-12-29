@@ -624,4 +624,21 @@ forms, attachments, action links and complex or damaged files may be refused.
 **p2 L1** means page two, first extracted line. Reading order and line breaks
 can differ from the printed layout. Long excerpts include character ranges.
 Large summaries use a labeled sample. Pages without extracted text are flagged.
-No OCR is provided. A scanned document needs a searchable text layer.
+For an image-only PDF, explicitly request local OCR as below.
+
+### Optional offline English OCR
+
+Try **Find deadline in Scan.pdf using OCR** or **Read Scan.pdf using OCR**.
+Then **Save that as highlights.txt**. Check the recognized words against the
+original before approving. OCR page and line numbers refer to recognized text.
+Recognition can be wrong, especially for handwriting or complex layouts.
+
+Only image-only PDFs up to three pages are supported. The ordinary PDF
+checks run first. No text-layer replacement or mixed-page OCR. Windows
+renders pages at up to 1600 pixels per side. The separate helper has a
+384 MiB process memory cap and ten-second timeout. Unreadable pages stop
+the task. No image files are written or uploaded.
+
+For a fresh x64 Windows checkout, run **build-scan.cmd** with Stark closed.
+The helper uses the existing Windows PDF renderer and English OCR language
+support (US or UK). If unavailable, ordinary text-layer reading still works.

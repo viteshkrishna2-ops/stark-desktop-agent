@@ -33,3 +33,16 @@ def sample(lines=None,image=False,active=False,opening=False,encrypted=False,ext
     buf=BytesIO()
     writer.write(buf)
     return buf.getvalue()
+
+
+def scan():
+    from PIL import Image, ImageDraw, ImageFont
+    from io import BytesIO
+    pages=[]
+    for text in ("Workshop planning","Deadline Friday"):
+        page=Image.new("RGB",(1100,650),"white")
+        ImageDraw.Draw(page).text((90,150),text,font=ImageFont.truetype("arial.ttf",78),fill="black")
+        pages.append(page)
+    output=BytesIO()
+    pages[0].save(output,format="PDF",save_all=True,append_images=pages[1:],resolution=140)
+    return output.getvalue()

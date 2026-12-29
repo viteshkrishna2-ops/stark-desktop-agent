@@ -73,7 +73,7 @@ def parse(data):
         if len(text)>16000 or total>64000 or text.count("\n")>1000:
             return "limit"
         pages.append(text)
-    return pages if any(s.strip() for s in pages) else "empty"
+    return pages if any(s.strip() for s in pages) else {"empty":len(pages)}
 
 
 if __name__=="__main__":

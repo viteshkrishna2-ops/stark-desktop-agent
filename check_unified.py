@@ -764,3 +764,66 @@ def check_documents(launcher,live=False,word=False,pdf=False):
     finally:
         root.after_cancel(app.timer)
         root.destroy()
+
+
+def check_scan(launcher):
+    import tkinter as tk
+    import tempfile
+    from pathlib import Path
+    import new_note
+    from pdf_fixture import scan
+    from document_read import Copy
+    root=tk.Tk()
+    root.withdraw()
+    app=launcher(root)
+    def plan(text):
+        app.goal.set(text)
+        app.begin()
+        wait(root,lambda:app.pending or not app.status.get().startswith("Planning"),6)
+        assert app.pending,app.status.get()
+    def approve():
+        app.run_button.invoke()
+        wait(root,lambda:app.entry.cget("state")=="normal",30)
+    scratch=Path(__file__).absolute().parent/"build"
+    try:
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp, patch.object(new_note,"ROOT",Path(tmp)):
+            path=Path(tmp)/"Scan.pdf"
+            data=scan()
+            path.write_bytes(data)
+            t=monotonic()
+            plan("Read Scan.pdf using OCR")
+            assert app.pending.ocr and "English OCR" in app.status.get()
+            approve()
+            assert app.dialogue.result.endswith("p1 L1: Workshop planning\np2 L1: Deadline Friday"),app.status.get()
+            print("Two-page OCR",round(monotonic()-t,3),"s",flush=True)
+            t=monotonic()
+            plan("Now find deadline in it")
+            assert app.pending.ocr
+            approve()
+            body=app.dialogue.result
+            assert "OCR - check original" in body and body.endswith("p2 L1: Deadline Friday")
+            plan("Save that as result.txt")
+            assert isinstance(app.pending,Copy)
+            approve()
+            out=Path(tmp)/"result.txt"
+            assert out.read_bytes()==body.encode() and path.read_bytes()==data
+            print("OCR follow-up to disk",round(monotonic()-t,3),"s",flush=True)
+            plan("Read Scan.pdf using OCR and save as result.txt")
+            approve()
+            approve()
+            assert "Nothing overwritten" in app.status.get() and out.read_bytes()==body.encode()
+            plan("Read Scan.pdf using OCR and save as stale.txt")
+            approve()
+            path.write_bytes(b"Changed")
+            approve()
+            assert "changed" in app.status.get() and not (Path(tmp)/"stale.txt").exists()
+            path.write_bytes(data)
+            plan("Read Scan.pdf using OCR")
+            app.run_button.invoke()
+            app.stop()
+            wait(root,lambda:not app.worker.is_alive(),12)
+            assert not app.dialogue.result and not app.pending
+            print("OCR collision, stale source and Stop passed",flush=True)
+    finally:
+        root.after_cancel(app.timer)
+        root.destroy()

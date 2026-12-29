@@ -25,6 +25,7 @@ class Source:
     phrase: str
     output: str
     preview: bool=False
+    ocr: bool=False
 
     def review(self):
         mode = ("Find exact text locally: "+self.phrase if self.phrase else
@@ -32,7 +33,7 @@ class Source:
         if self.preview:
             mode="Show the first three nonblank lines locally."
         if self.path.suffix.lower()==".pdf":
-            mode+=" PDF text layer only, no OCR. Page and extracted line numbers."
+            mode+=(" English OCR locally, up to 3 image-only pages. Check recognition errors." if self.ocr else " PDF text layer only, no OCR. Page and extracted line numbers.")
         if self.path.suffix.lower()==".docx":
             mode=mode.replace("lines","paragraphs")+" Body text only, including table cells."
         return ("Read only "+str(self.path)+"\n"+mode+
@@ -97,15 +98,16 @@ def parse_source(goal,stop,prior=None,last=None):
     text=re.sub(r'(?i) dot (txt|md|docx|pdf|text)\b',lambda m:"."+("txt" if m[1].lower()=="text" else m[1].lower()),goal)
     preview=bool(re.match(r"(?i)^(?:(?:please|now) )?(?:read|show) ",text))
     m=re.fullmatch(r'(?i)(?:(?:please|now) )?(?:summari[sz]e |read |show |(?:find|extract) "?([a-z0-9][a-z0-9 ,_-]{0,59})"? (?:in|from) )'
-                   rf'(?:the file |stark notes )?({NAME}|it|that file|my last note)'
+                   rf'(?:the file |stark notes )?({NAME}|it|that file|my last note)( using OCR)?'
                    r'(?:(?: and| then) save(?: it| that| the result)? as (.+?))?[!?]?',text,re.ASCII)
     if not m:
         return None
-    phrase,name,output=m.groups()
+    phrase,name,scan,output=m.groups()
     if name.lower() in ("it","that file"):
         if not prior:
             return None
         name=prior.path.name
+        scan=scan or prior.ocr
     elif name.lower()=="my last note":
         if not last:
             raise AssistantError("Save a Stark note in this session first.")
@@ -116,12 +118,14 @@ def parse_source(goal,stop,prior=None,last=None):
         new_note.destination(output)
         if output.casefold()==name.casefold():
             raise AssistantError("Choose a different output name.")
+    if scan and not name.lower().endswith(".pdf"):
+        raise AssistantError("OCR requires an image-only PDF.")
     path=new_note.ROOT/name
     try:
         proof=inspect(path,stop)
     except OSError as exc:
         raise AssistantError("Check the exact name and local Stark Notes folder.") from exc
-    return Source(path,proof,phrase or "",output or "",preview)
+    return Source(path,proof,phrase or "",output or "",preview,bool(scan))
 
 
 def select(rows):
@@ -181,8 +185,8 @@ def read(job,stop,progress,selector=select):
     refs={}
     missing=0
     if pdf:
-        progress("Reading the PDF text layer in a separate local process")
-        pages=pdf_reader.extract(data,lambda:guard(stop))
+        progress("Checking PDF before local Windows OCR" if job.ocr else "Reading the PDF text layer in a separate local process")
+        pages=pdf_reader.extract(data,lambda:guard(stop),ocr=job.ocr)
         lines=[]
         for page,content in enumerate(pages,1):
             if not content.strip():
@@ -258,6 +262,8 @@ def read(job,stop,progress,selector=select):
         return ref+": "+value
     if missing:
         label+=f" | {missing} pages without text (no OCR)"
+    if job.ocr:
+        label+=" | OCR - check original"
     body="Source "+job.path.name+" | "+label+"\n"+"\n".join(excerpt(i) for i in sorted(chosen))
     if len(body)>650:
         raise AssistantError("Selected lines exceed the note limit. Try a narrower match.")
