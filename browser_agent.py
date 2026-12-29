@@ -1,5 +1,5 @@
 """Observe, offer one bounded action, consume approval and verify the result."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from queue import Empty, Queue
 import re
 from threading import Thread
@@ -11,20 +11,26 @@ from web_plan import AssistantError, Choice, View, choose, SENSITIVE, INJECTION,
 
 MANUAL=re.compile(r"\b(?:submit|send|share|publish|delete|remove|purchase|buy|order|pay|checkout|"
                   r"subscribe|unsubscribe|post|message|confirm|register|book|sign in|log in|login|"
-                  r"cart|download|upload|transfer|donate|reply|accept|install|join|invite|save)\b",re.I)
+                  r"cart|download|upload|transfer|donate|reply|accept|install|join|invite|save|"
+                  r"apply|agree|authorize|grant|reset|update|edit|cancel|sign out|"
+                  r"log out|logout|sign up|payment|payments|revoke|enable|disable)\b",re.I)
 PRIVATE=re.compile(r"password|secret|credential|billing|account|credit|debit|[0-9]{5}|@|\bpin\b|\botp\b|token",re.I)
+CHANGE=re.compile(r"\b(?:add|create|set|settings|profile|connect|disconnect|follow|vote|like|"
+                  r"report|activate|redeem|mark|start|stop|run|execute|switch|action|redirect|"
+                  r"consent|allow|permissions|sync|subscribe|preferences|manage|continue)\b",re.I)
+SCOPE_SECONDS=120
 
 
 class MissingControl(AssistantError):
     pass
 
 
-def local_choice(goal,view,choices,history,stop):
+def local_choice(goal,view,choices,history,stop,*,timings=None):
     """A slow loopback model must not hold the Edge worker open after Stop."""
     messages=Queue(maxsize=1)
     def select():
         try:
-            messages.put(choose(goal,view,choices,history,stop))
+            messages.put(choose(goal,view,choices,history,stop,live=True,timings=timings))
         except Exception as exc:
             messages.put(exc)
     Thread(target=select,daemon=True).start()
@@ -57,7 +63,7 @@ def split_goal(goal):
     for i in range(0,len(parts),2):
         if re.search(r"\b(?:not|never|don't|unless|except|instead|without|avoid|skip|if)\b",parts[i],re.I):
             raise AssistantError("State each positive browser step explicitly.")
-        parts[i]=re.sub(r',?\s+(?:and then|then|and(?= (?:click|open|find|scroll|switch|type|search|fill)\b))\s+',
+        parts[i]=re.sub(r'[,.;]?\s+(?:and then|then|and(?= (?:click|open|find|scroll|switch|type|search|fill|go to|take me to|verify|check for)\b)),?\s+',
                         "\n",parts[i],flags=re.I)
     clauses=tuple(s.strip() for s in "".join(parts).splitlines())
     if not 1<=len(clauses)<=LIMIT or any(not c for c in clauses):
@@ -72,7 +78,10 @@ def parse(clause):
     m=re.fullmatch(r"(?i)(?:scroll|page|move) (?:the page )?(up|down)",s)
     if m:
         return m[1].lower(),"",""
-    m=re.fullmatch(r"(?i)(?:switch|go|return|change)(?: back)? to (?:the )?(.+)",s)
+    m=re.fullmatch(r"(?i)(?:switch|go|return|change)(?: back)? to (?:the )?((?:tab )?(?:[1-5]|one|two|three|four|five)|(?:first|second|third|fourth|fifth) tab)",s)
+    if m:
+        return "switch",m[1],""
+    m=re.fullmatch(r"(?i)(?:switch|return|change)(?: back)? to (?:the )?(.+)",s)
     if m:
         return "switch",m[1].strip('"'),""
     m=re.fullmatch(r'(?i)(?:find|locate|look for|verify|check for|show me|wait for) (?:the (?:phrase|text) )?"?([^"]+?)"?(?: on (?:this|the) page)?',s)
@@ -87,7 +96,7 @@ def parse(clause):
     m=re.fullmatch(r'(?i)fill (?:in )?(?:the )?"?([^"]+?)"? with "?([^"]+)"?',s)
     if m:
         return "fill",m[1],literal(m[2])
-    m=re.fullmatch(r'(?i)(?:click(?: on)?|follow|go to|visit|open|select|expand|press|choose) (?:the )?"?([^"]+?)"?(?: (?:link|button))?( in (?:a )?new tab)?',s)
+    m=re.fullmatch(r'(?i)(?:click(?: on)?|follow|go to|visit|open|select|expand|press|choose|(?:take|bring|lead) me to|navigate to|pull up|head to) (?:the )?"?([^"]+?)"?(?: (?:link|button))?( in (?:a )?new tab)?',s)
     if m:
         return ("new" if m[2] else "click"),m[1],""
     return "goal",s,""
@@ -145,6 +154,34 @@ def action(item,kind,value,base,shared):
     return None
 
 
+def terms(label):
+    return set(clean(label).split())-{"a","an","the","of","for","in","on","to","and","me","please"}
+
+
+def related_link(name,options):
+    """Allow a small wording change or reordered terms, never a fuzzy button."""
+    wanted=terms(name)
+    if len(wanted)<2:
+        return None
+    matches=[]
+    for label,step in options:
+        if step.kind not in ("navigate","new"):
+            continue
+        seen=terms(label)
+        if len(wanted & seen)>=2 and len(wanted ^ seen)<=1:
+            matches.append(step)
+    if len({s.dest for s in matches})==1:
+        return replace(matches[0],inferred=True)
+
+
+def same_named_links(view,item):
+    """Ignore unrelated DOM churn. Refuse duplicates with conflicting effects."""
+    key=clean(item["label"])
+    return (not view.get("limited") and item in view["items"] and
+            all(x["kind"]=="link" and x["href"]==item["href"] and not x["danger"]
+                for x in view["items"] if clean(x["label"])==key))
+
+
 def propose(clause,obs,tabs,index,base,shared,stop,history,planner=choose):
     kind,name,value=parse(clause)
     if kind=="observe":
@@ -157,7 +194,8 @@ def propose(clause,obs,tabs,index,base,shared,stop,history,planner=choose):
         key=clean(name)
         for number,url in tabs:
             ordinal={1:"first",2:"second",3:"third",4:"fourth",5:"fifth"}[number]
-            if key in (str(number),"tab "+str(number),ordinal+" tab",clean(url)):
+            spoken=("one","two","three","four","five")[number-1]
+            if key in (str(number),"tab "+str(number),ordinal+" tab",spoken,"tab "+spoken,clean(url)):
                 return Step(kind,"Switch to private tab "+str(number),dest=url,tab=number)
         raise AssistantError("Choose one of the numbered private tabs.")
     if MANUAL.search(name):
@@ -174,7 +212,9 @@ def propose(clause,obs,tabs,index,base,shared,stop,history,planner=choose):
         matches=[s for _,s in options if s.kind=="search"]
         if matches and len({s.dest for s in matches})==1:
             return matches[0]
-        raise AssistantError("Need a visible, empty public GET search field with one unambiguous destination.")
+        if matches:
+            raise AssistantError("Ambiguous search. Inspect the visible search fields.")
+        raise MissingControl("Need a visible, empty public GET search field with one unambiguous destination.")
     key=clean(name)
     if not key:
         raise AssistantError("Give a meaningful control name.")
@@ -184,20 +224,30 @@ def propose(clause,obs,tabs,index,base,shared,stop,history,planner=choose):
         if len(matches)==1 or (matches[0].kind in ("navigate","new") and len({s.dest for s in matches})==1):
             return matches[0]
         raise AssistantError("Ambiguous control. Choose a more specific visible label.")
+    if kind in ("click","new","goal"):
+        suggestion=related_link(name,options)
+        if suggestion:
+            return suggestion
     if kind!="goal":
         raise MissingControl("No matching available control. Inspect the observed list and revise this step.")
     # A free-form clause can propose one observed action. Only its measured
     # effect is reported. A model never supplies the evidence or declares success.
-    candidates=[step for _,step in options if step.kind in ("navigate","click") and step.label not in history]
-    candidates=sorted(candidates,key=lambda s:-len(set(clean(s.label).split()) & set(key.split())))[:36]
-    if not candidates or shared:
+    if shared:
         raise AssistantError("Use a visible label or an exact search, fill, scroll or find step.")
-    choices=tuple(Choice("observed",step.label,i) for i,step in enumerate(candidates))
+    # Keep the cold prompt small. Collapse repeated links, never merge distinct buttons.
+    wanted=terms(key)
+    unique={}
+    for label,step in options:
+        if step.kind in ("navigate","click") and step.label not in history:
+            unique.setdefault(step.dest or step.item,(len(terms(label) & wanted),step))
+    candidates=[s for _,s in sorted(unique.values(),key=lambda pair:-pair[0])[:8]]
+    if not candidates:
+        raise MissingControl("No available navigation controls. Observe the page again.")
+    choices=tuple(Choice("observed",dict(step.item)["label"],i) for i,step in enumerate(candidates))
     view=View(obs["url"],index,(),obs["gen"],obs["y"],obs["max"],"",())
-    result=planner(clause,view,choices+(Choice("blocked","No confident match"),),tuple(history),stop)
+    result=planner(clause,view,choices+(Choice("blocked","No confident match"),),tuple(history[-2:]),stop)
     if result not in choices:
         raise AssistantError("No safe next action. Use a visible label.")
-    from dataclasses import replace
     return replace(candidates[result.target],inferred=True)
 
 
@@ -235,7 +285,7 @@ class Agent:
         self.transport.start()
         return self.plan()
 
-    def plan(self):
+    def plan(self,verified=None):
         self.ticket=None
         self.guard()
         if self.uncertain:
@@ -245,11 +295,19 @@ class Agent:
         if self.attempts>=LIMIT:
             raise AssistantError("Action limit reached. Start a fresh task.")
         clause=self.clauses[self.position]
-        until=time.monotonic()+(2 if self.position else 0)
+        until=time.monotonic()+(4 if self.position else 1.5)
+        anchor=None
         while True:
-            view=self.inspect()
+            # Within a batch the previous verification is a fresh observation.
+            # Execution still obtains a separate live observation before acting.
+            view=verified if verified is not None else self.inspect()
+            verified=None
             tabs=self.transport.tabs()
             index=self.transport.index
+            here=(view["gen"],view["url"],tabs,index)
+            if anchor and anchor!=here:
+                raise AssistantError("Page or tab changed while waiting. Observe again.")
+            anchor=here
             try:
                 step=propose(clause,view,tabs,index,self.transport.start_url,self.transport.shared,
                              self.stop,self.history,self.planner)
@@ -272,7 +330,64 @@ class Agent:
         self.uncertain=False
         return self.plan()
 
-    def execute(self,step):
+    def routine(self,step):
+        """Decide independently for every clause, including newly observed targets."""
+        if not self.ticket or step is not self.ticket[0] or step.inferred:
+            return False
+        _,view,tabs,_,_=self.ticket
+        if step.kind in ("observe","find","up","down"):
+            return True
+        if self.transport.shared:
+            return False
+        if step.kind=="switch":
+            return (step.tab,step.dest) in tabs
+        if step.kind not in ("navigate","new"):
+            return False
+        item=dict(step.item)
+        _,name,_=parse(self.clauses[self.position])
+        label=item["label"]
+        dest=step.dest
+        if (item["kind"]!="link" or item["danger"] or item["href"]!=dest or
+                name.casefold()!=label.casefold() or not safe_link(dest,self.transport.start_url)):
+            return False
+        path=urlsplit(dest).path
+        description=label+" "+path.replace("_"," ")
+        if (not path.endswith(("/",".html",".htm")) or "#" in dest or
+                CHANGE.search(description) or MANUAL.search(description) or SENSITIVE.search(description)):
+            return False
+        return same_named_links(view,item)
+
+    def run_routine(self,step,progress=None):
+        """One invocation consumes one UI grant. No stored or resumable permission."""
+        if not self.routine(step):
+            raise AssistantError("Review this step separately.")
+        goal=self.clauses
+        transport=self.transport
+        base=transport.start_url
+        until=min(self.deadline,time.monotonic()+SCOPE_SECONDS)
+        while self.routine(step):
+            self.guard()
+            if self.clauses is not goal or self.transport is not transport or transport.start_url!=base:
+                raise AssistantError("Task changed. Review it again.")
+            _,_,tabs,index,_=self.ticket
+            if progress:
+                progress(self.position+1,step.label)
+            self.execute(step,routine_until=until)
+            expected=list(tabs)
+            if step.kind=="new":
+                index=len(tabs)+1
+                expected.append((index,step.dest))
+            elif step.kind=="switch":
+                index=step.tab
+            elif step.kind=="navigate":
+                expected[index-1]=(index,step.dest)
+            if transport.index!=index or transport.tabs()!=tuple(expected):
+                raise AssistantError("Tab set changed. Review the remaining task.")
+            self.guard()
+            step=self.plan(verified=self.last)
+        return step
+
+    def execute(self,step,*,routine_until=None):
         ticket,self.ticket=self.ticket,None
         self.guard()
         if not ticket or step is not ticket[0] or time.monotonic()>=ticket[4] or self.attempts>=LIMIT:
@@ -291,11 +406,21 @@ class Agent:
                 or (step.kind in ("up","down") and now["y"]!=before["y"])):
             raise AssistantError("Page, control or tab changed. Observe again. Nothing sent.")
         self.guard()
+        if time.monotonic()>=ticket[4]:
+            raise AssistantError("Step expired. Observe again.")
+        if routine_until is not None:
+            if time.monotonic()>=routine_until:
+                raise AssistantError("Task approval expired. Review again.")
+            if step.kind in ("navigate","new") and not same_named_links(now,dict(step.item)):
+                raise AssistantError("Controls changed during task approval. Observe again.")
         self.attempts+=1
         self.uncertain=True
         start=time.monotonic()
         req={"op":step.kind,"item":dict(step.item),"text":step.text,"dest":step.dest,
              "gen":now["gen"],"url":now["url"],"until":int(time.time()*1000)+3500}
+        if routine_until is not None:
+            req["direct"]=True
+            req["until"]=min(req["until"],int((time.time()+routine_until-time.monotonic())*1000))
         if step.kind=="new":
             t.open(step.dest)
         elif step.kind=="switch":

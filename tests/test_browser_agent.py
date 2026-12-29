@@ -108,8 +108,8 @@ class BrowserTests(unittest.TestCase):
 
     def test_stop_during_slow_local_proposal(self):
         release=threading.Event()
-        a=Agent(self.t,"Take me to the guide")
-        def delayed(*args):
+        a=Agent(self.t,"Help me learn more")
+        def delayed(*args,**kwargs):
             self.t.stop.set()
             release.wait(4)
         start=time.monotonic()
@@ -128,6 +128,119 @@ class BrowserTests(unittest.TestCase):
         a.ticket=a.ticket[:-1]+(time.monotonic()-1,)
         with self.assertRaises(AssistantError):
             a.execute(step)
+        self.assertFalse(self.t.sent)
+
+    def test_voice_navigation_without_model(self):
+        for clause in ("Go to Guide","Take me to the Guide","Navigate to Guide","Pull up Guide"):
+            step=self.propose(clause,item())
+            self.assertEqual(step.dest,NEXT)
+            self.assertFalse(step.inferred)
+        for clause in ("go back to the first tab","switch to tab one","switch to tab 1"):
+            self.assertEqual(self.propose(clause,item()).tab,1)
+        reordered=self.propose("Take me to the reference for the standard library",
+                               item("Language reference"),item("Library reference",id=2))
+        self.assertTrue(reordered.inferred)
+        self.assertEqual(dict(reordered.item)["label"],"Library reference")
+        with self.assertRaises(AssistantError):
+            self.propose("Open reference library",item("Library reference"),
+                         item("Library reference page",id=3,href=URL+"different/"))
+        self.planner.assert_not_called()
+
+    def test_compact_planner_prompt(self):
+        self.planner.side_effect=lambda _g,_v,options,*_:options[0]
+        items=[item("Topic "+str(n),id=n,href=URL+str(n)+"/") for n in range(40)]
+        step=self.propose("Help me learn about astronomy",*items,item("Astronomy",id=41))
+        self.assertEqual(step.dest,NEXT)
+        self.assertTrue(step.inferred)
+        self.assertEqual(len(self.planner.call_args.args[2]),9)
+
+    def test_live_model_only_receives_current_request_and_labels(self):
+        a=Agent(self.t,"Help me learn more")
+        a.history=["old request"]
+        with patch("web_plan.check_model"),patch("web_plan.http.client.HTTPConnection") as conn:
+            response=conn.return_value.getresponse.return_value
+            response.status=200
+            response.read.return_value=json.dumps({"message":{"content":'{"choice":0}'}}).encode()
+            self.assertTrue(a.start().inferred)
+            payload=json.loads(conn.return_value.request.call_args.args[2])
+            content=json.loads(payload["messages"][1]["content"])
+            self.assertEqual(content,{"goal":"Help me learn more",
+                                      "labels":{"0":"Guide","1":"No confident match"}})
+            self.assertNotIn(URL,json.dumps(payload))
+            self.assertFalse(self.t.sent)
+
+    def test_scope_stops_before_fill_and_is_not_sticky(self):
+        a=Agent(self.t,'Inspect then open Guide then fill Filter with "demo"')
+        proposal=a.start()
+        progress=[]
+        step=a.run_routine(proposal,lambda i,_:progress.append(i))
+        self.assertEqual(progress,[1,2])
+        self.assertEqual(step.kind,"fill")
+        self.assertEqual(len(a.results),2)
+        self.assertEqual(len(self.t.sent),1)
+        self.assertTrue(self.t.sent[0]["direct"])
+        with self.assertRaises(AssistantError):
+            a.run_routine(step)
+        self.assertFalse(self.t.view["items"][0]["occupied"])
+        a.execute(step)
+        self.assertIsNone(a.plan())
+        next_step=a.revise("observe")
+        self.assertFalse(a.routine(proposal))
+        self.assertTrue(a.routine(next_step))
+        self.assertEqual(len(a.results),3)
+
+    def test_scope_exclusions(self):
+        for title,control,goal in (
+                ("partial",item("Main Guide"),"open Guide"),
+                ("change",item(href=URL+"preferences/"),"Open Guide"),
+                ("ambiguous action",item(href=URL+"execute/"),"Open Guide"),
+                ("button",item("More","click"),"click More"),
+                ("submit",item("Submit","click"),"click Submit"),
+                ("query",item("Quick search","fill",search=URL+"search.html",key="q"),"search for cats"),
+                ("inferred",item("Library reference"),"Take me to the reference library"),
+                ("fragment",item(href=URL+"#guide"),"open Guide")):
+            with self.subTest(title=title):
+                self.t.view["items"]=[control]
+                a=Agent(self.t,goal)
+                step=a.start()
+                self.assertFalse(a.routine(step))
+                with self.assertRaises(AssistantError):
+                    a.run_routine(step)
+        self.assertEqual(self.t.sent,[])
+
+    def test_shared_routine_read_only(self):
+        self.t.shared=True
+        a=Agent(self.t,"inspect then open Guide")
+        step=a.run_routine(a.start())
+        self.assertEqual(step.kind,"navigate")
+        self.assertFalse(a.routine(step))
+        self.assertEqual(len(a.results),1)
+        self.assertFalse(self.t.sent)
+
+    def test_scope_revoked_on_stop_stale_or_expiry(self):
+        for reason in ("stop","generation","another link","timeout"):
+            t=Tab()
+            a=Agent(t,"inspect then open Guide")
+            first=a.start()
+            def change(i,_):
+                if i==2:
+                    if reason=="stop": a.stop.set()
+                    if reason=="generation": t.view["gen"]="new"
+                    if reason=="another link": t.view["items"].append(item(href=URL+"other/",id=9))
+            with self.subTest(reason=reason),patch("browser_agent.SCOPE_SECONDS",0 if reason=="timeout" else 120):
+                with self.assertRaises(AssistantError):
+                    a.run_routine(first,change)
+            self.assertFalse(t.sent)
+            self.assertFalse(a.ticket)
+
+    def test_waiting_never_adopts_another_document(self):
+        a=Agent(self.t,"click Future")
+        def replace_page():
+            self.t.view.update(gen="B",items=[item("Future","click")])
+        self.t.wait=replace_page
+        with self.assertRaisesRegex(AssistantError,"tab changed"):
+            a.start()
+        self.assertFalse(a.ticket)
         self.assertFalse(self.t.sent)
 
     def test_sensitive_manual(self):

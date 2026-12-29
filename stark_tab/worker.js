@@ -2,6 +2,12 @@ importScripts("page.js");
 let session;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
+// Only a return to the original tab matters. A background page can miss a
+// visibility event, so do not rely on the document alone for stale approvals.
+chrome.tabs.onActivated.addListener(({tabId})=>{
+  if (session && tabId===session.tab) session.activation++;
+});
+
 async function target(s) {
   if (session!==s || Date.now()>s.until) throw Error();
   const tab=await chrome.tabs.get(s.tab);
@@ -10,13 +16,21 @@ async function target(s) {
 }
 
 async function run(s,request) {
+  const activation=s.activation;
   await target(s);
-  if (request.origin!==s.origin || session!==s) throw Error();
+  if (request.origin!==s.origin || session!==s || activation!==s.activation) throw Error();
+  const prefix=activation+":";
+  if (request.op!=="observe") {
+    if (!request.gen?.startsWith(prefix)) throw Error();
+    request={...request,gen:request.gen.slice(prefix.length)};
+  }
   // No eval, all-frames, tab creation or tab activation. Each invocation names
   // the exact originally shared tab, and the page rechecks visibility and identity.
   const [{result}]=await chrome.scripting.executeScript({
     target:{tabId:s.tab,frameIds:[0]},func:starkPage,args:[request],world:"ISOLATED"
   });
+  if (session!==s || activation!==s.activation) throw Error();
+  if (request.op==="observe" && result?.gen) result.gen=prefix+result.gen;
   if (request.op==="navigate" && result?.sent) {
     for(let i=0;i<100;i++) {
       const tab=await target(s);
@@ -31,7 +45,7 @@ async function run(s,request) {
 async function pair(msg,respond) {
   let replied=false;
   const [port,key]=msg.code.split("-");
-  const s={tab:msg.tab,origin:new URL(msg.url).origin,until:Date.now()+600000,abort:new AbortController()};
+  const s={tab:msg.tab,activation:0,origin:new URL(msg.url).origin,until:Date.now()+600000,abort:new AbortController()};
   session?.abort.abort();
   session=s;
   try {

@@ -100,12 +100,14 @@ during normal use. Test pages and examples include the following.
 | https://www.selenium.dev/selenium/web/dynamic.html | Click Reveal a new input then type "Stark demo" into revealed |
 
 Stark observes controls again after every action. It resolves visible labels
-locally and requires a unique target or equivalent link destination. A free-form
-clause can use local Ollama to suggest one observed link or button. The model
-receives the clause, URL, earlier step labels and candidate labels. It never
-generates scripts, selectors, destinations, form values or evidence. Read
-the proposal and choose **Approve step** for each action. Type an explicit
-**find** clause to verify expected text in the rendered document.
+locally and requires a unique target or equivalent link destination. Try
+“Go to Tutorial” or “Take me to the reference for the standard library”.
+Reordered names can yield a local suggestion when at least two meaningful
+words match one destination. Review that suggestion before it runs. For
+free-form requests, local Ollama can choose from up to eight observed options.
+It receives only the current clause and numbered labels. The model cannot
+generate scripts, selectors, destinations, form values or evidence. Use
+**find** to verify expected text in the rendered document.
 
 Use **Open [link label] in a new tab**, then use the numbered tab picker to
 review a switch. The picker lists up to five tabs created by this task.
@@ -128,6 +130,23 @@ logins, complex forms, file uploads and arbitrary JavaScript are outside this
 mode. The observer samples the first 1,200 candidate controls and 1,500
 text elements. It does not treat a missing sample as proof of absence.
 
+### Approving a task
+
+**Approve step** runs a single reviewed action. When **Approve browsing…**
+is available, check the site, remaining instructions and permitted actions
+in the confirmation. One approval covers consecutive routine steps in
+this task for up to two minutes. This includes inspection, text checks and
+scrolling. In isolated Edge it also includes switching private tabs and
+following exact, unambiguous same-host document links. For approved batches
+Stark uses the observed URL directly and skips the link's click handler.
+
+The grant ends on completion, an error, a task edit, Stop or a step needing
+individual review. A button, typed value, public search, partial match or
+inferred suggestion needs its own review. The next routine group needs a
+fresh grant. Stark checks the tab and document before each action, waits
+for delayed controls and never replays an uncertain action. If you switch
+away and back, observe again before approving another action.
+
 ### Share one existing tab
 
 1. Choose **Browser → Share existing tab → Extension folder**. In Edge or
@@ -138,8 +157,8 @@ text elements. It does not treat a missing sample as proof of absence.
    in Stark and choose **Connect**. Copy the one-time code within 90 seconds.
 3. Click the Stark extension on the exact tab, check its address, paste the
    code and choose **Share this tab**. Keep that tab selected while working.
-   Review each action in the desktop panel. To change tabs, stop and share
-   the next one explicitly.
+   Only inspection, text checks and scrolling can share one approval here.
+   To change tabs, stop and share the next one explicitly.
 
 This opt-in mode uses the browser's activeTab and scripting permissions and
 an ephemeral local connection on 127.0.0.1. The extension checks the original
@@ -160,7 +179,7 @@ manual review directly on the site. Stark leaves them untouched. Ordinary
 actions also require approval. Check the site, target and exact values
 because a site may disguise a consequential action.
 
-Approvals expire after 60 seconds and are single-use. Sessions last up to
+Individual step reviews expire after 60 seconds and are single-use. Sessions last up to
 10 minutes or 12 attempts. **Observe again** refreshes a stale target. If
 an action is uncertain, inspect the page and use **Review edited task**
 to continue from its actual state. Stark never retries an uncertain click
@@ -173,6 +192,19 @@ the offline launcher, stale-control, cancellation, tab and recovery checks.
 Adding `--public` also opens the public demo and documentation in isolated
 headless Edge and sends the fixed query **dataclasses**. These tests provide
 the reviews programmatically. They never attach to a personal browser.
+
+For a real speech pipeline check, run `python -B check_voice_browser.py`
+on Windows with local Whisper. The check feeds synthesized audio into
+**Speak and run**, supplies test approvals and verifies two live Python
+documentation tasks in headless Edge. It never opens the microphone.
+
+Run `python -B benchmark_live_plan.py --fallback` with the local Ollama
+server running to time two runs per goal in fresh Edge sessions. The
+first pair uses local label matching. The second exercises the model.
+Each run reports model residency, planning time from the first observation,
+time to proposal including browser startup and time through verified text.
+For a cold model measurement, check that the reported initial state is
+`unloaded`. The benchmark neither unloads nor preloads models.
 
 ## Find text on a public website
 

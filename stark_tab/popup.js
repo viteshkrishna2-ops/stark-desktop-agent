@@ -22,7 +22,7 @@ const el=id=>document.getElementById(id);
     el("code").value="";
     el("status").textContent="Pairing…";
     const ok=await chrome.runtime.sendMessage({tab:tab.id,url:tab.url,code});
-    el("status").textContent=ok?"Connected. Review each step in Stark.":"Could not pair. Check the code and active tab.";
+    el("status").textContent=ok?"Connected. Approve reading and scrolling together in Stark. Review other actions separately.":"Could not pair. Check the code and active tab.";
   };
 })();
 el("end").onclick=async()=>{

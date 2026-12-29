@@ -27,6 +27,11 @@ FIXTURES={
     GUIDE:"""<title>Guide</title><h1>Tools reference</h1><div style="height:2400px"></div>""",
     HOME+"search?q=pages":"<p>Found three pages.</p>"
 }
+FIXTURES[HOME+"late/"]="""<title>Late</title><p>Preparing a link</p>
+    <script>
+      setTimeout(()=>document.body.insertAdjacentHTML('beforeend',
+        '<a href="/guide/" onclick="event.preventDefault()">Guide</a>'),650);
+    </script>"""
 DOCS="https://docs.python.org/3/"
 DEMO="https://www.selenium.dev/selenium/web/dynamic.html"
 
@@ -64,7 +69,18 @@ def ui(public=False):
             agent=panel.agent
             print("Open to first review",round(monotonic()-begin,3),"s",flush=True)
             if public:
-                for kind in ("new","down","find","switch","search","find"):
+                assert panel.batch.cget("state")=="normal"
+                consent.return_value=False
+                panel.batch.invoke()
+                assert not agent.attempts and not panel.busy
+                consent.return_value=True
+                panel.batch.invoke()
+                ready()
+                assert agent.position==4 and agent.transport.index==1,panel.preview.get()
+                assert "Whetting Your Appetite" in agent.results[2][0]
+                assert panel.batch.cget("state")=="disabled"
+                print("Four routine steps approved together. Paused before sending a search.",flush=True)
+                for kind in ("search","find"):
                     assert panel.proposal and panel.proposal.kind==kind,panel.preview.get()
                     if kind=="search":
                         consent.return_value=False
@@ -81,6 +97,7 @@ def ui(public=False):
             else:
                 panel.goal.set("Click unavailable")
                 panel.approve.invoke()
+                panel.batch.invoke()
                 assert not agent.attempts
                 panel.change.invoke()
                 ready()
@@ -112,6 +129,17 @@ def ui(public=False):
                 execute()
                 assert panel.tabs.current()==0
                 print("Edit invalidation, missing-target recovery, dynamic fill, manual submit and tab picker passed",flush=True)
+                panel.goal.set("find waiting for a delayed status then open Guide")
+                panel.change.invoke()
+                ready()
+                panel.batch.invoke()
+                wait(root,lambda:agent.uncertain,4)
+                cancel=monotonic()
+                panel.stop()
+                wait(root,lambda:agent.transport.invalid,5)
+                assert not panel.agent and agent.stop.is_set() and not agent.ticket
+                assert agent.position==0 and len(agent.results)==6
+                print("Stop during approved wait through browser close",round(monotonic()-cancel,3),"s",flush=True)
             panel.stop()
             assert agent.stop.is_set() and not panel.agent
     finally:
@@ -163,6 +191,18 @@ def lifecycle():
         agent.close()
 
 
+def delayed_link():
+    t=Edge(HOME+"late/",Event(),headless=True,fixtures=FIXTURES)
+    a=Agent(t,"Observe then open Guide then find Tools reference")
+    try:
+        assert a.run_routine(a.start()) is None
+        assert len(a.results)==3 and a.attempts==3 and t.active.url==GUIDE
+        assert "Tools reference" in a.results[-1][0]
+        print("Delayed document link discovered and verified without executing its click handler",flush=True)
+    finally:
+        a.close()
+
+
 def dynamic():
     a=Agent(Edge(DEMO,Event(),headless=True),'click Reveal a new input then type "Stark demo" into revealed')
     try:
@@ -183,6 +223,7 @@ def dynamic():
 if __name__=="__main__":
     ui()
     lifecycle()
+    delayed_link()
     if sys.argv[1:]==["--public"]:
         dynamic()
         ui(public=True)

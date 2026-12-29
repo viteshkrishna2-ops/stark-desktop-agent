@@ -10,9 +10,14 @@ function starkPage(req) {
       (req.origin && location.origin !== req.origin)) return {error:"inactive"};
   if ([...document.querySelectorAll('dialog[open],[role=dialog][aria-modal=true],input[type=password]')]
       .some(visible)) return {error:"private"};
-  const state = globalThis.__starkSeen || (globalThis.__starkSeen = {
-    ids:new WeakMap(), next:1, generation:crypto.randomUUID()
-  });
+  let state=globalThis.__starkSeen;
+  if (!state) {
+    state=globalThis.__starkSeen={ids:new WeakMap(),next:1,generation:crypto.randomUUID()};
+    // Switching away and back invalidates even an otherwise identical document.
+    const invalidate=()=>{state.generation=crypto.randomUUID();};
+    document.addEventListener("visibilitychange",invalidate,true);
+    window.addEventListener("pagehide",invalidate,true);
+  }
   const gen = state.generation;
   const url = location.href;
   const describe = e => {
@@ -55,6 +60,7 @@ function starkPage(req) {
   const items=[];
   let target;
   for (const e of Array.from(els).slice(0,1200)) {
+    if (req.op!=="observe" && (!req.item?.id || state.ids.get(e)!==req.item.id)) continue;
     const item=describe(e);
     if (item) {
       items.push(item);
@@ -64,9 +70,9 @@ function starkPage(req) {
   const y=Math.round(scrollY), max=Math.max(0,document.documentElement.scrollHeight-innerHeight);
   if (req.op==="observe") {
     const phrase=clean(req.phrase).toLowerCase();
-    const rows=document.querySelectorAll("h1,h2,h3,h4,p,li,summary,dt,dd,caption,td,output,[role=status],article,main a");
     let match="";
     if (phrase) {
+      const rows=document.querySelectorAll("h1,h2,h3,h4,p,li,summary,dt,dd,caption,td,output,[role=status],article,main a");
       for (const row of Array.from(rows).slice(0,1500)) {
         if (!visible(row) || row.closest("form,[contenteditable]")) continue;
         const line=clean(row.innerText,600);
@@ -106,7 +112,7 @@ function starkPage(req) {
     const dest=new URL(req.dest);
     if (dest.origin!==location.origin || dest.username || dest.password) return {error:"outside"};
     if (now.kind==="link" && dest.href===now.href) {
-      if (!target.target || target.target==="_self") target.click();
+      if (!req.direct && (!target.target || target.target==="_self")) target.click();
       else location.assign(dest.href);
       return {sent:true};
     }

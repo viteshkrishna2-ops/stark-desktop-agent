@@ -258,7 +258,17 @@ class Edge:
 
     def wait(self):
         self.guard()
-        self.active.wait_for_timeout(85)
+        # Wake on rendered changes. Back off expensive full observations while
+        # the page is quiet. Always bound this wait so Stop remains responsive.
+        self.active.evaluate("""() => new Promise(resolve => {
+          const done=()=>{ observer.disconnect(); clearTimeout(timer); resolve(true); };
+          const observer=new MutationObserver(done);
+          const timer=setTimeout(done,180);
+          observer.observe(document.documentElement,{subtree:true,childList:true,
+            characterData:true,attributes:true,attributeFilter:['hidden','aria-expanded',
+            'aria-selected','aria-pressed','aria-disabled','disabled','aria-label']});
+        })""")
+        self.guard()
 
     def close(self):
         self.cache.clear()

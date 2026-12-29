@@ -9,8 +9,8 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from browser_agent import Agent, split_goal
-from browser_live import Edge
+from browser_agent import Agent, SCOPE_SECONDS, split_goal
+from browser_live import Edge, origin
 from browser_share import Shared
 from site_search import SITES
 from web_plan import AssistantError, validate_url
@@ -33,8 +33,8 @@ def browser_request(text):
     if not match:
         return None
     body=match[1] or ""
-    address=re.fullmatch(r"(?i)(?:(?:on|open|visit|go to) )?(https://\S+|"+
-        "|".join(re.escape(k) for k in sorted(SITES,key=len,reverse=True))+r"|[a-z0-9.-]+\.[a-z]{2,}(?:/[\w./~-]*)?),?(?: (?:and then |and |then )?(.+))?",body)
+    address=re.fullmatch(r"(?i)(?:(?:on|open|visit|go to) (?:the )?)?(https://\S+|"+
+        "|".join(re.escape(k) for k in sorted(SITES,key=len,reverse=True))+r"|[a-z0-9.-]+\.[a-z]{2,}(?:/[\w./~-]*)?)[,.]?(?: (?:and then |and |then )?(.+))?",body)
     if address:
         raw=address[1].rstrip(",")
         url=SITES.get(raw.lower(),raw)
@@ -132,6 +132,8 @@ class Window:
         buttons=row(11)
         self.approve=button(buttons,"Approve step",self.execute,"#8ee8cc","#0e211c")
         self.approve.pack(side="left")
+        self.batch=button(buttons,"Approve browsing…",self.browse)
+        self.batch.pack(side="left",padx=(6,0))
         self.change=button(buttons,"Review edited task",self.revise)
         self.change.pack(side="left",padx=6)
         self.mode()
@@ -175,8 +177,10 @@ class Window:
         self.refresh.configure(state="normal" if ready and self.goal.get()==self.preview_task else "disabled")
         self.entry.configure(state="disabled" if self.busy else "normal")
         self.tabs.configure(state="readonly" if ready and not self.shared.get() else "disabled")
-        self.approve.configure(state="normal" if ready and self.proposal and self.proposal.kind!="manual"
-                               and self.goal.get()==self.preview_task else "disabled")
+        can_run=(ready and self.proposal and self.proposal.kind!="manual"
+                 and self.goal.get()==self.preview_task)
+        self.approve.configure(state="normal" if can_run else "disabled")
+        self.batch.configure(state="normal" if can_run and self.agent.routine(self.proposal) else "disabled")
 
     def edited(self,*_):
         if self.agent:
@@ -209,11 +213,11 @@ class Window:
                     url+="/"
                 validate_url(url)
                 prompt=("Start fresh Edge at "+url+"? Same-host scripts and GET requests can run. "
-                        "Isolated free-form planning can send the goal and observed control labels to local Ollama.")
+                        "Free-form planning can send one clause and observed control labels to local Ollama.")
             token=threading.Event()
             self.connect_token=token
             if not messagebox.askyesno("Connect browser?",prompt+"\n\n"+goal+
-                    "\n\nReview each interaction. Sites can react immediately to clicks or text. Stop ends control, "
+                    "\n\nReview a single step or approve routine browsing for this task. Sites can react immediately to clicks or text. Stop ends control, "
                     "but cannot undo a completed action.",parent=self.root,default="no") or token.is_set():
                 return
             transport=Shared(token) if shared else Edge(url,token)
@@ -247,6 +251,10 @@ class Window:
                     pending=agent.start()
                 elif method=="revise":
                     pending=agent.revise(goal)
+                elif method=="batch":
+                    def progress(position,label):
+                        self.events.put((agent,position,label))
+                    pending=agent.run_routine(step,progress)
                 else:
                     if method=="execute":
                         agent.execute(step)
@@ -266,7 +274,14 @@ class Window:
 
     def poll(self):
         while not self.events.empty():
-            agent,step,error,tabs,elapsed=self.events.get_nowait()
+            event=self.events.get_nowait()
+            if len(event)==3:
+                agent,position,label=event
+                if agent is self.agent:
+                    self.status.set(f"Approved browsing  ·  step {position} of {len(agent.clauses)}  ·  Stop available")
+                    self.preview.set(label)
+                continue
+            agent,step,error,tabs,elapsed=event
             if agent is not self.agent:
                 continue
             self.busy=False
@@ -313,6 +328,24 @@ class Window:
             return
         if self.agent is agent and self.proposal is step:
             self.work("execute")
+
+    def browse(self):
+        agent,step=self.agent,self.proposal
+        if (not agent or not step or self.busy or self.preview_task!=self.goal.get()
+                or not agent.routine(step)):
+            return
+        scope=("Only read, find text and scroll on this shared tab." if agent.transport.shared else
+               "Read, find text, scroll, follow exact named document links and open or switch "
+               "this task’s private tabs. Sites can see requests and run scripts.")
+        remaining="\n".join(f"{i}. {clause}" for i,clause in enumerate(agent.clauses,1)
+                            if i>agent.position)
+        if messagebox.askyesno("Approve browsing for this task?",
+                origin(agent.transport.start_url)+"\n\n"+scope+"\n\n"+remaining+
+                f"\n\nFor up to {SCOPE_SECONDS} seconds. Approval ends on an edit, error, Stop, "
+                "completion or any step needing review. Queries, typing, buttons and suggestions "
+                "require separate approval.",parent=self.root,default="no"):
+            if self.agent is agent and self.proposal is step and self.preview_task==self.goal.get():
+                self.work("batch")
 
     def replan(self):
         if self.goal.get()==self.preview_task:
