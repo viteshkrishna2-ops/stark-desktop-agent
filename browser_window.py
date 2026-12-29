@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from browser_agent import Agent, SCOPE_SECONDS, split_goal
+from browser_agent import Agent, ReviewChanged, SCOPE_SECONDS, split_goal
 from browser_live import Edge, origin
 from browser_share import Shared
 from site_search import SITES
@@ -54,6 +54,7 @@ class Window:
         root.resizable(True,True)
         root.configure(bg="#15191e")
         self.agent=self.pool=self.proposal=None
+        self.warmup=None
         self.events=queue.Queue()
         self.busy=False
         self.preview_task=None
@@ -144,6 +145,8 @@ class Window:
 
     def mode(self):
         if self.shared.get():
+            if self.warmup:
+                self.warmup.stop()
             self.address.pack_forget()
             self.show_path.pack(side="right",padx=(6,0))
             self.pairing.pack(side="left",fill="x",expand=True,ipady=4)
@@ -259,6 +262,8 @@ class Window:
                     if method=="execute":
                         agent.execute(step)
                     pending=agent.plan()
+            except ReviewChanged:
+                pending=agent.ticket[0]
             except AssistantError as exc:
                 error=str(exc)
             except Exception:
@@ -355,6 +360,8 @@ class Window:
         self.work("revise")
 
     def stop(self):
+        if self.warmup:
+            self.warmup.stop()
         if hasattr(self,"connect_token"):
             self.connect_token.set()
         if self.agent:

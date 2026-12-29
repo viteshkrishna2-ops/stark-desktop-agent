@@ -26,7 +26,7 @@ def check_model(url, model):
                 raise AssistantError("Remote models are disabled.")
             if "capabilities" in item and "vision" not in item["capabilities"]:
                 raise AssistantError("Select an installed vision model.")
-            return
+            return item.get("size")
         raise AssistantError("Local model missing. Install a vision model in Ollama first.")
     finally:
         conn.close()

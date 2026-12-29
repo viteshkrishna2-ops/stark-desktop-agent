@@ -22,6 +22,7 @@ from window_tasks import scope as window_scope, WindowReview
 from note_transfer import lookup_request
 from web_plan import AssistantError, Choice, View, choose, SENSITIVE, INJECTION, validate_url
 from runtime import start_server
+from model_warmup import Warmup
 from task_run import eligible, spoken, run_task
 from dialogue import Dialogue, ASK_RESULT
 
@@ -124,8 +125,9 @@ def review(root, proposal):
 
 
 class Launcher:
-    def __init__(self, root):
+    def __init__(self, root,*,warmup=None):
         self.root = root
+        self.warmup=warmup if warmup is not None else Warmup()
         self.events = queue.Queue()
         self.cancel = threading.Event()
         self.pending = None
@@ -181,6 +183,15 @@ class Launcher:
         self.shortcuts = tk.StringVar(value="Esc stops the current task")
         tk.Label(p,textvariable=self.shortcuts,bg=p["bg"],fg="#8d9ca9",
                  font=("Segoe UI",9)).pack(anchor="w",pady=(5,0))
+        settings=tk.Frame(p,bg=p["bg"])
+        settings.pack(fill="x",pady=(5,0))
+        self.warm_button=button(settings,"",self.toggle_warmup)
+        self.warm_button.pack(side="left")
+        self.warm_note=tk.StringVar()
+        tk.Label(settings,textvariable=self.warm_note,font=("Segoe UI",9),bg=p["bg"],
+                 fg="#bbc6cd",anchor="w").pack(side="left",padx=8)
+        self.warm_status=None
+        self.show_warmup()
         self.buttons = tk.Frame(p,bg=p["bg"])
         self.buttons.pack(fill="x")
         self.next = ttk.Button(self.buttons,text="Continue to review",state="disabled",command=self.accept)
@@ -305,7 +316,21 @@ class Launcher:
             return
         self.queue_spoken(text)
 
-    def stop(self):
+    def show_warmup(self):
+        state=(self.warmup.on,self.warmup.status)
+        if state!=self.warm_status:
+            self.warm_status=state
+            self.warm_button.configure(text="Ollama warm-up  ·  "+("On" if state[0] else "Off"),
+                                       fg="#8ee8cc" if state[0] else "#f2f5fa")
+            self.warm_note.set(state[1] or "Load on demand")
+
+    def toggle_warmup(self):
+        self.warmup.configure(not self.warmup.on)
+        self.show_warmup()
+
+    def stop(self,*,keep_warm=False):
+        if not keep_warm:
+            self.warmup.stop()
         self.end_talk()
         self.voice_until = {}
         self.drop_pages()
@@ -333,6 +358,7 @@ class Launcher:
         self.stop()
         try:
             start_server()
+            self.warmup.start(delay=2)
             self.status.set("Requested local Ollama. Wait for startup before planning.")
         except Exception as exc:
             self.status.set(str(exc))
@@ -438,6 +464,7 @@ class Launcher:
         self.worker.start()
 
     def poll(self):
+        self.show_warmup()
         if self.evidence and self.evidence.pages and time.monotonic()>=self.evidence.expires:
             self.drop_pages()
         if self.talk_end and (time.monotonic()>=self.talk_end or not self.root.winfo_viewable()):
@@ -763,14 +790,18 @@ class Launcher:
             self.open(self.pending)
 
     def open(self, proposal):
+        from browser_window import BrowserRequest
         self.dialogue.started()
-        self.stop()
+        isolated=isinstance(proposal,BrowserRequest) and not proposal.shared
+        self.stop(keep_warm=isolated)
         self.root.after_cancel(self.timer)
         self.root.unbind("<Escape>")
         self.root.unbind("<Control-o>")
         self.panel.destroy()
         self.root.resizable(True,True)
         self.ui = review(self.root,proposal)
+        if isolated:
+            self.ui.warmup=self.warmup
         self.ui.new_task = self.new_task
         if not hasattr(self.ui,"reset_task"):
             bar = ttk.Frame(self.root)
@@ -802,9 +833,11 @@ if __name__ == "__main__":
     from overlay_keys import Hotkeys, attach
     prefill = sys.argv[1:] == ["--disposable"]
     dialogue = Dialogue()
+    warmup=Warmup()
+    warmup.start(delay=1)
     while True:
         window = tk.Tk()
-        launcher = Launcher(window)
+        launcher = Launcher(window,warmup=warmup)
         window.deiconify()
         window.state("normal")
         launcher.dialogue = dialogue

@@ -103,11 +103,37 @@ Stark observes controls again after every action. It resolves visible labels
 locally and requires a unique target or equivalent link destination. Try
 “Go to Tutorial” or “Take me to the reference for the standard library”.
 Reordered names can yield a local suggestion when at least two meaningful
-words match one destination. Review that suggestion before it runs. For
+words match one destination. “Help me explore the library” also resolves
+locally when there is one matching link such as “Library reference”.
+Topic requests produce a suggestion for individual review. For
 free-form requests, local Ollama can choose from up to eight observed options.
 It receives only the current clause and numbered labels. The model cannot
 generate scripts, selectors, destinations, form values or evidence. Use
 **find** to verify expected text in the rendered document.
+
+For a longer task, try “Browser on Python docs, I would like to explore the
+library, once there, open Text Processing Services in another tab, then
+check that the page mentions Common string operations, after that scroll
+down a bit and return to my first tab then verify the page contains The
+Python Standard Library”. Review the library suggestion, then approve the
+remaining routine steps if the observed target is correct.
+
+### Optional Ollama warm-up
+
+Use **Ollama warm-up** on the main launcher to switch between **Off** (the
+default) and **On**. Stark saves this preference under
+`%LOCALAPPDATA%\Stark\browser-warmup.txt`. Off keeps model use on demand.
+On requests one background preload when enabled, at launch and after you
+choose **Start Ollama**. It uses an empty request to the existing loopback
+server. It never downloads a model or sends task or page data to warm up.
+
+The launcher shows the outcome. Warm-up skips a busy CPU (50% or more),
+battery power, insufficient available RAM (model file size plus 1 GiB),
+an unavailable server or model, and any already resident model. For a
+skipped check you can switch Off and On to try again. The initial request
+asks Ollama to hold the model for three minutes. Normal use can extend
+that time. Off and Stop cancel pending work. A load already sent may finish.
+Stark never forcibly unloads a model that another app might be using.
 
 Use **Open [link label] in a new tab**, then use the numbered tab picker to
 review a switch. The picker lists up to five tabs created by this task.
@@ -146,6 +172,15 @@ inferred suggestion needs its own review. The next routine group needs a
 fresh grant. Stark checks the tab and document before each action, waits
 for delayed controls and never replays an uncertain action. If you switch
 away and back, observe again before approving another action.
+
+If an exact named link is replaced before dispatch, Stark can recheck it
+twice per session. Each recovery samples up to four times within 0.9 seconds
+and requires two consecutive identical observations on the same document.
+Only an unchanged label, destination and control description can continue
+under an existing routine grant. A different safe URL needs a fresh
+individual review. Ambiguous controls, changed tabs and unsafe targets
+pause the task. This recovery never applies to a shared tab, form field,
+button, search or action already sent.
 
 ### Share one existing tab
 
@@ -198,13 +233,20 @@ on Windows with local Whisper. The check feeds synthesized audio into
 **Speak and run**, supplies test approvals and verifies two live Python
 documentation tasks in headless Edge. It never opens the microphone.
 
-Run `python -B benchmark_live_plan.py --fallback` with the local Ollama
-server running to time two runs per goal in fresh Edge sessions. The
-first pair uses local label matching. The second exercises the model.
-Each run reports model residency, planning time from the first observation,
-time to proposal including browser startup and time through verified text.
-For a cold model measurement, check that the reported initial state is
-`unloaded`. The benchmark neither unloads nor preloads models.
+Run `python -B benchmark_live_plan.py --measure --fallback` with the local
+Ollama server running to time two runs per goal in fresh Edge sessions.
+The first two pairs use local label and topic matching. The last pair
+exercises Ollama. For a cold model measurement check that the first model
+request starts `unloaded`. To measure preloading, wait for natural expiry
+and repeat with `--warmup`. This requests one resource-checked preload
+without changing the launcher preference. Neither run evicts a model.
+
+The benchmark reports seconds to plan after opening the page, to reach a
+proposal including startup, and to verify the destination text. It samples
+Ollama process working sets and CPU time about every 400 ms. CPU percentage
+is the share of total logical CPU capacity used by those processes.
+Working sets can include shared pages. Other Ollama activity and system
+load can affect these measurements.
 
 ## Find text on a public website
 

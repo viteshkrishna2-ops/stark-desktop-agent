@@ -1,5 +1,6 @@
 """Opt-in Windows integration checks. --public also sends a public docs search for dataclasses."""
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event,Timer
 from time import monotonic
 import sys
@@ -10,6 +11,7 @@ from browser_agent import Agent,AssistantError
 from browser_live import Edge
 from browser_window import Window
 from check_unified import wait
+from model_warmup import Warmup
 from unified import Launcher
 
 HOME="https://lab.invalid/"
@@ -34,6 +36,35 @@ FIXTURES[HOME+"late/"]="""<title>Late</title><p>Preparing a link</p>
     </script>"""
 DOCS="https://docs.python.org/3/"
 DEMO="https://www.selenium.dev/selenium/web/dynamic.html"
+
+
+def warmup_ui():
+    root=tk.Tk()
+    root.withdraw()
+    with TemporaryDirectory() as tmp:
+        path=Path(tmp)/"stark-test.txt"
+        setting=Warmup(path)
+        app=Launcher(root,warmup=setting)
+        entered=Event()
+        def loading(stop,notify):
+            entered.set()
+            stop.wait(3)
+            return "loaded"
+        try:
+            with patch("model_warmup.prepare",side_effect=loading):
+                assert "Off" in app.warm_button.cget("text")
+                app.warm_button.invoke()
+                wait(root,entered.is_set,3)
+                assert "On" in app.warm_button.cget("text") and Warmup(path).on
+                app.stop()
+                setting.thread.join(1)
+                assert setting.status=="stopped" and not setting.thread.is_alive()
+                app.warm_button.invoke()
+                assert not Warmup(path).on and "Off" in app.warm_button.cget("text")
+                print("Warm-up switch, saved preference and Stop passed with simulated loading",flush=True)
+        finally:
+            root.after_cancel(app.timer)
+            app.close()
 
 
 def ui(public=False):
@@ -203,6 +234,60 @@ def delayed_link():
         a.close()
 
 
+def replacement():
+    """Exercise a real DOM re-render, then a changed destination at the same label."""
+    other=HOME+"reference/"
+    t=Edge(HOME,Event(),headless=True,fixtures={**FIXTURES,other:"<h1>New reference</h1>"})
+    a=Agent(t,"Open Guide in another tab then check that the page contains Tools reference")
+    try:
+        step=a.start()
+        t.active.evaluate("const link=document.querySelector('a'); link.replaceWith(link.cloneNode(true))")
+        assert a.run_routine(step) is None and a.recoveries==1
+        assert t.index==2 and len(t.tabs())==2 and "Tools reference" in a.results[-1][0]
+        assert a.run_routine(a.revise("return to my first tab")) is None
+        step=a.revise("open Guide")
+        t.active.evaluate("document.querySelector('a').href='/reference/'")
+        try:
+            a.run_routine(step)
+        except AssistantError:
+            assert a.ticket
+            pending=a.ticket[0]
+            assert pending.inferred and not a.routine(pending) and pending.dest==other
+        else:
+            raise AssertionError("Changed destination was not paused")
+        assert t.active.url==HOME and a.attempts==3 and a.recoveries==2
+        a.execute(pending)
+        assert t.active.url==other and a.attempts==4
+        print("Identical re-render recovered once. Changed URL held for individual review.",flush=True)
+    finally:
+        a.close()
+
+
+def library_task():
+    goal=('I would like to explore the library, once there, open Text Processing Services in another tab, '
+          'then check that the page mentions "Common string operations", after that scroll down a bit '
+          'and return to my first tab then verify the page contains "The Python Standard Library"')
+    def no_model(*args):
+        raise AssertionError("The conversational library task should resolve locally.")
+    a=Agent(Edge(DOCS,Event(),headless=True),goal,planner=no_model)
+    start=monotonic()
+    try:
+        first=a.start()
+        assert first.inferred and not a.routine(first) and first.dest==DOCS+"library/index.html"
+        a.execute(first)
+        step=a.plan()
+        assert step.kind=="new" and step.dest==DOCS+"library/text.html"
+        assert a.run_routine(step) is None and a.position==6
+        assert "common string operations" in a.results[2][0].lower()
+        assert a.results[3][0].startswith("Scroll position")
+        assert a.transport.index==1 and a.transport.active.url==first.dest
+        assert "the python standard library" in a.results[-1][0].lower()
+        print("Live library, text processing, matching excerpt, scroll, tab return and title verified",
+              round(monotonic()-start,3),"s",flush=True)
+    finally:
+        a.close()
+
+
 def dynamic():
     a=Agent(Edge(DEMO,Event(),headless=True),'click Reveal a new input then type "Stark demo" into revealed')
     try:
@@ -221,9 +306,12 @@ def dynamic():
 
 
 if __name__=="__main__":
+    warmup_ui()
     ui()
     lifecycle()
     delayed_link()
+    replacement()
     if sys.argv[1:]==["--public"]:
         dynamic()
         ui(public=True)
+        library_task()

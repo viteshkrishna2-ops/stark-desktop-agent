@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import Mock,patch
 
-from browser_agent import Agent, AssistantError, propose, split_goal, safe_link
+from browser_agent import Agent, AssistantError, ReviewChanged, propose, split_goal, safe_link
 from browser_window import browser_request
 from browser_share import Shared
 from browser_live import Edge
@@ -149,10 +149,83 @@ class BrowserTests(unittest.TestCase):
     def test_compact_planner_prompt(self):
         self.planner.side_effect=lambda _g,_v,options,*_:options[0]
         items=[item("Topic "+str(n),id=n,href=URL+str(n)+"/") for n in range(40)]
-        step=self.propose("Help me learn about astronomy",*items,item("Astronomy",id=41))
+        step=self.propose("Which section covers astronomy?",*items,item("Astronomy",id=41))
         self.assertEqual(step.dest,NEXT)
         self.assertTrue(step.inferred)
         self.assertEqual(len(self.planner.call_args.args[2]),9)
+
+    def test_conversational_topics_never_grant_a_click(self):
+        self.t.view["items"]=[item("Library reference"),item("Language guide",id=2,href=URL+"lang/")]
+        for question in ("Help me explore the library","I'd like to learn about the library",
+                         "Where can I find the library?","Point me to the library reference",
+                         "Can you show me where to find the library?"):
+            a=Agent(self.t,question,planner=self.planner)
+            step=a.start()
+            self.assertTrue(step.inferred)
+            self.assertEqual(step.dest,NEXT)
+            self.assertFalse(a.routine(step))
+        with self.assertRaises(AssistantError):
+            self.propose("I want to explore the library",item("Library guide"),
+                         item("Library index",id=3,href=URL+"other/"))
+        self.assertEqual(self.propose("I want to see payments",item("Payments")).kind,"manual")
+        self.planner.assert_not_called()
+        self.assertFalse(self.t.sent)
+
+    def test_conversational_sequence(self):
+        parts=split_goal('Jump to Guide in another tab, once there, scroll down a bit, '
+                         'after that check that the page says "Once there, then what?" and return to my first tab')
+        steps=[self.propose(part,item()) for part in parts]
+        self.assertEqual([s.kind for s in steps],["new","down","find","switch"])
+        self.assertEqual(steps[2].text,"Once there, then what?")
+
+    def test_rebind_only_same_routine_link(self):
+        a=Agent(self.t,"open Guide then observe")
+        first=a.start()
+        self.t.view["items"]=[]
+        self.t.wait=Mock(side_effect=lambda:self.t.view.update(items=[item(id=4)]))
+        self.assertIsNone(a.run_routine(first))
+        self.assertEqual((a.recoveries,self.t.wait.call_count,a.attempts),(1,2,2))
+        self.assertEqual(len(self.t.sent),1)
+        self.assertEqual(self.t.sent[0]["item"]["id"],4)
+        self.assertIn("Rechecked",a.results[0][0])
+
+    def test_new_destination_requires_fresh_individual_review(self):
+        a=Agent(self.t,"open Guide")
+        first=a.start()
+        self.t.wait=Mock()
+        self.t.view["items"]=[item(id=2,href=URL+"second/")]
+        with self.assertRaises(ReviewChanged):
+            a.run_routine(first)
+        pending=a.ticket[0]
+        self.assertFalse(a.routine(pending))
+        self.assertEqual(pending.dest,URL+"second/")
+        self.assertFalse(self.t.sent)
+        a.execute(pending)
+        self.assertEqual(len(self.t.sent),1)
+
+    def test_no_recovery_across_risk_or_tab_boundaries(self):
+        for mode in ("shared","stop","churn","tab","manual","host","exhausted","click","duplicate"):
+            t=Tab()
+            t.shared=mode=="shared"
+            if mode=="click": t.view["items"]=[item("Guide","click")]
+            a=Agent(t,"open Guide")
+            first=a.start()
+            if mode=="exhausted": a.recoveries=2
+            t.view["items"]=[item(id=2,danger=mode=="manual",
+                                  href="https://other.example/" if mode=="host" else NEXT)]
+            if mode=="duplicate": t.view["items"].append(item(id=3))
+            def change():
+                if mode=="stop": t.stop.set()
+                if mode=="churn": t.view["items"][0]["id"]+=1
+                if mode=="tab": t.view["gen"]="other"
+            t.wait=Mock(side_effect=change)
+            with self.subTest(mode=mode),self.assertRaises(AssistantError):
+                a.execute(first)
+            self.assertFalse(t.sent)
+            self.assertFalse(a.ticket)
+            self.assertLessEqual(t.wait.call_count,3)
+            if mode in ("shared","exhausted","click"):
+                t.wait.assert_not_called()
 
     def test_live_model_only_receives_current_request_and_labels(self):
         a=Agent(self.t,"Help me learn more")
