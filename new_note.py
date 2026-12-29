@@ -49,6 +49,8 @@ def prepare(name,text):
 
 
 def from_result(name,result):
+    if result.startswith("Source "):
+        return prepare(name,result)
     if result.startswith("Verified Notepad draft:\n"):
         return prepare(name,result.split("\n",1)[1])
     if not result.startswith(("Page match from https://","Calculator result verified:")):

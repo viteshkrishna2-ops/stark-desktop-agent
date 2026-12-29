@@ -561,3 +561,30 @@ English Notepad title and a compatible UI Automation text provider. Stop or
 a failed check can leave a partial draft. Inspect it before retrying. Scratch
 documents use the build folder. Automated tests cover native Edit controls and
 the hidden launcher. A foreground Notepad run is still needed on each target build.
+
+## Read one file in Stark Notes
+
+Use an exact filename, including case, in the **Stark Notes** folder beside
+the launcher. Only local UTF-8 .txt or .md files up to 32 KiB are supported.
+Stark checks metadata for the named file while planning. Review the full path
+before running. No folder search or reading other files is needed.
+
+- Read Brief.txt
+- Find deadline in Brief.txt
+- Now find venue in it
+- Save that as venue.txt
+- Summarize Brief.txt and save as highlights.txt
+- Summarize my last note
+
+Read previews three nonblank lines. Find returns up to three literal line
+matches, ignoring case. Summaries select up to three original lines with
+line numbers, so details can be omitted. Check the exact excerpts. Summaries
+are limited to 60 nonblank lines and 4500 characters. For more than three
+lines, start local Ollama. The local model can propose line numbers only.
+If needed, Stark reserves one slot for an explicit deadline or decision.
+
+Use short, non-sensitive source lines. Results must fit the 650-character
+note limit. Sensitive or instruction-like text can be refused. After reviewing
+a new output path and its content, Stark checks the source again before saving.
+A changed, linked, unavailable or ambiguous file requires a fresh plan.
+Existing files are never replaced.

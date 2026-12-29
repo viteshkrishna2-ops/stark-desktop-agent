@@ -19,6 +19,7 @@ def check(launcher):
     check_talk(launcher)
     check_notes(launcher)
     check_draft(launcher)
+    check_documents(launcher)
     check_rendered(launcher)
     check_site(launcher)
     check_agenda(launcher)
@@ -678,6 +679,75 @@ def check_draft(launcher):
             assert (new_note.ROOT/"original.txt").read_bytes()==b"Workshop"
             assert (new_note.ROOT/"revised.txt").read_bytes()==b"Workshop\nRoom B"
             print("Hidden native Edit draft",round(elapsed,3),"s, with verified new file",round(monotonic()-t,3),"s",flush=True)
+    finally:
+        root.after_cancel(app.timer)
+        root.destroy()
+
+
+def check_documents(launcher,live=False):
+    import tkinter as tk
+    import tempfile
+    from pathlib import Path
+    from functools import partial
+    import document_read
+    import new_note
+
+    root=tk.Tk()
+    root.withdraw()
+    app=launcher(root)
+    def plan_task(text):
+        app.goal.set(text)
+        app.begin()
+        wait(root,lambda:app.pending or not app.status.get().startswith("Planning"),6)
+        assert app.pending,app.status.get()
+    def approve():
+        app.run_button.invoke()
+        wait(root,lambda:app.entry.cget("state")=="normal",50)
+    scratch=Path(__file__).absolute().parent/"build"
+    scratch.mkdir(exist_ok=True)
+    try:
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp, patch.object(new_note,"ROOT",Path(tmp)):
+            src=Path(tmp)/"brief.md"
+            data="Workshop planning\nVenue is Room B.\nLunch is optional.\nDeadline is Friday.\nMira owns the schedule.\nBudget is ten dollars."
+            src.write_bytes(data.encode())
+            t=monotonic()
+            plan_task("Find deadline in brief.md")
+            assert str(src) in app.status.get()
+            approve()
+            assert app.dialogue.result.endswith("L4: Deadline is Friday."),app.status.get()
+            print("Exact excerpt",round(monotonic()-t,3),"s",flush=True)
+            plan_task("Now find venue in it")
+            approve()
+            assert app.dialogue.result.endswith("L2: Venue is Room B."),app.status.get()
+            expected=app.dialogue.result
+            plan_task("Save that as venue.txt")
+            assert isinstance(app.pending,document_read.Copy)
+            approve()
+            assert (Path(tmp)/"venue.txt").read_bytes()==expected.encode(),app.status.get()
+            t=monotonic()
+            if live:
+                plan_task("Summarize brief.md and save as summary.txt")
+                approve()
+            else:
+                with patch.object(document_read,"read",side_effect=partial(document_read.read,selector=lambda rows:[1,2,3])):
+                    plan_task("Summarize brief.md and save as summary.txt")
+                    approve()
+            assert isinstance(app.pending,document_read.Copy),app.status.get()
+            out=Path(tmp)/"summary.txt"
+            expected=app.pending.body
+            assert not out.exists() and "L4: Deadline is Friday." in expected
+            for line in expected.splitlines()[1:]:
+                n,body=line.split(": ",1)
+                assert data.splitlines()[int(n[1:])-1]==body
+            approve()
+            assert out.read_bytes()==expected.encode() and src.read_bytes()==data.encode()
+            print("Reviewed summary to disk",round(monotonic()-t,3),"s, local model" if live else "s, fixture selector",flush=True)
+            plan_task("Find deadline in brief.md and save as stale.txt")
+            approve()
+            src.write_bytes(b"Changed")
+            approve()
+            assert "changed" in app.status.get() and not (Path(tmp)/"stale.txt").exists(),app.status.get()
+            print("Source drift blocked before save",flush=True)
     finally:
         root.after_cancel(app.timer)
         root.destroy()

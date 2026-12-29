@@ -8,6 +8,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
+import document_read as documents
 from note_draft import Draft, parse_draft, run as run_draft
 from new_note import Note, ReadNote, parse_note, from_result, save
 from workflow import parse
@@ -125,6 +126,7 @@ class Launcher:
         self.pending = None
         self.dialogue = Dialogue()
         self.last_note = None
+        self.evidence = None
         self.note_deadline = 0
         root.title("Stark   /   Local assistant")
         root.attributes("-topmost", True)
@@ -341,11 +343,17 @@ class Launcher:
             return
         last_note = self.last_note
         previous = self.dialogue.result
+        evidence = self.evidence if self.evidence and previous==self.evidence.body else None
+        self.evidence = None
         self.dialogue.set_goal(goal)
         self.status.set("Planning locally...")
         def work():
             try:
-                result = parse_draft(goal,last_note) or parse_note(goal,previous) or parse_site(goal) or (propose(goal,token) if compound(goal) else plan(goal,token))
+                result = documents.parse_source(goal,token,evidence.source if evidence else None,last_note)
+                if not result:
+                    result = parse_draft(goal,last_note) or parse_note(goal,previous) or parse_site(goal) or (propose(goal,token) if compound(goal) else plan(goal,token))
+                    if evidence and isinstance(result,Note) and result.body==evidence.body:
+                        result=documents.copy_of(result,evidence)
             except Exception as exc:
                 result = str(exc)
             self.events.put((token,result))
@@ -369,6 +377,9 @@ class Launcher:
                         if "saved_note" in result:
                             self.last_note = result["saved_note"]
                         self.dialogue.finished(result["message"])
+                        if "evidence" in result:
+                            self.evidence=result["evidence"]
+                            self.dialogue.result=self.evidence.body
                         self.entry.configure(state="normal")
                         if self.talk_end:
                             if self.dialogue.result:
@@ -392,7 +403,7 @@ class Launcher:
                             self.status.set("Check the transcript before planning.")
                     else:
                         self.status.set("No speech recognized.")
-                elif isinstance(result,(Draft,Note,ReadNote,SiteRequest)):
+                elif isinstance(result,(documents.Source,Draft,Note,ReadNote,SiteRequest)):
                     self.entry.configure(state="normal")
                     self.note_deadline = time.monotonic()+90
                     if isinstance(result,Note):
@@ -462,9 +473,35 @@ class Launcher:
 
     def start_run(self):
         proposal = self.pending
-        if isinstance(proposal,(Draft,Note,ReadNote)) and time.monotonic()>=self.note_deadline:
+        if isinstance(proposal,(documents.Source,Draft,Note,ReadNote)) and time.monotonic()>=self.note_deadline:
             self.reset_task()
             self.status.set("Note review expired. Plan again.")
+            return
+        if isinstance(proposal,documents.Source):
+            if self.cancel.is_set():
+                return
+            token=self.cancel
+            self.pending=None
+            self.run_button.pack_forget()
+            self.entry.configure(state="disabled")
+            self.dialogue.started()
+            def extract():
+                def report(msg):
+                    self.events.put((token,{"message":msg}))
+                try:
+                    evidence=documents.read(proposal,token,report)
+                    if proposal.output:
+                        from new_note import prepare
+                        result=documents.copy_of(prepare(proposal.output,evidence.body),evidence)
+                    else:
+                        result={"message":evidence.body,"evidence":evidence,"final":True}
+                except AssistantError as exc:
+                    result={"message":str(exc),"final":True}
+                except Exception:
+                    result={"message":"File unavailable or changed. Nothing saved.","final":True}
+                self.events.put((token,result))
+            self.worker=threading.Thread(target=extract,daemon=True)
+            self.worker.start()
             return
         if isinstance(proposal,Draft):
             if self.cancel.is_set() or proposal.source is not self.last_note:
@@ -503,14 +540,14 @@ class Launcher:
             self.status.set("Creating and verifying "+str(proposal.path))
             def write_note():
                 try:
-                    msg = save(proposal,token)
+                    msg = documents.save_copy(proposal,token) if isinstance(proposal,documents.Copy) else save(proposal,token)
                 except AssistantError as exc:
                     msg = str(exc)
                 except Exception:
                     msg = "Save uncertain. Inspect "+str(proposal.path)
                 event={"message":msg,"final":True,"file":True}
                 if msg=="Saved and verified "+str(proposal.path):
-                    event["saved_note"]=proposal
+                    event["saved_note"]=Note(proposal.name,proposal.body,proposal.path)
                 self.events.put((token,event))
             self.worker = threading.Thread(target=write_note,daemon=False)
             self.worker.start()
