@@ -7,7 +7,9 @@ import time
 from navigation import Desktop
 from web_plan import AssistantError, Choice, View, choose
 
-APP = r"(?:character map|calculator|notepad)"
+from app_registry import APPS, CHILDREN
+
+APP = "(?:"+"|".join(map(re.escape,APPS))+")"
 OPS = {"minimize":"minimized","maximize":"maximized","restore":"normal","focus":"foreground"}
 
 
@@ -24,7 +26,10 @@ class Move:
 
 def scope(goal):
     text = goal.lower().strip().rstrip(".")
-    if not re.search(r"\b(character map|minimize|maximize|restore|focus|bring back)\b",text):
+    for name,spec in APPS.items():
+        for alias in spec.aliases:
+            text = re.sub(r"\b"+re.escape(alias)+r"\b",name,text)
+    if not re.search(rf"\b({CHILDREN}|minimize|maximize|restore|focus|bring back)\b",text):
         return ()
     if not re.search(r"\b(open|launch|start|bring up)\b",text):
         raise AssistantError("Start with a launch. Only windows verified in this run can be managed.")
@@ -66,6 +71,8 @@ def scope(goal):
             or any(not any(m.app==app and m.verb=="launch" for m in moves) for app in apps)):
         raise AssistantError("Launch every named app once. Use at most seven distinct window actions.")
     for move in moves:
+        if move.verb not in APPS[move.app].actions:
+            raise AssistantError("Unsupported app action.")
         if move.verb!="launch" and not any(m.app==move.app and m.verb=="launch" and m.stage<=move.stage for m in moves):
             raise AssistantError("Launch the app before managing its window.")
     return tuple(moves)
@@ -84,13 +91,17 @@ class Native(Desktop):
         return "maximized" if self.api.IsZoomed(hwnd) else "normal"
 
     def change(self,target,verb,stop):
+        if target.title not in APPS or verb not in OPS or verb not in APPS[target.title].actions:
+            raise AssistantError("Unsupported app action.")
         self.state(target)
         if stop.is_set():
             raise AssistantError("Stopped.")
         if verb=="focus":
             self.focus(target.handle)
         else:
-            self.api.ShowWindowAsync(w.HWND(target.handle),{"minimize":6,"restore":9,"maximize":3}[verb])
+            # SW_RESTORE can return a previously maximized window to maximized.
+            # SW_SHOWNORMAL requests the reviewed normal state explicitly.
+            self.api.ShowWindowAsync(w.HWND(target.handle),{"minimize":6,"restore":1,"maximize":3}[verb])
         deadline = time.monotonic()+2
         while not stop.is_set() and time.monotonic()<deadline:
             actual = self.state(target)
@@ -178,7 +189,7 @@ class Run:
             target = self.desktop.wait_for(move.app,self.stop)
             if (target.title!=move.app or self.desktop.foreground()!=target.handle
                     or self.desktop.state(target)=="minimized"
-                    or (move.app=="notepad" and not target.document)):
+                    or (APPS[move.app].strategy=="document" and not target.document)):
                 raise AssistantError("Launch result uncertain.")
             self.targets[move.app] = target
         else:

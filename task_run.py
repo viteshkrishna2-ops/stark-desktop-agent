@@ -71,6 +71,9 @@ def spoken(text,plan_type):
         raise AssistantError("No action taken. Try 'Open Calculator' or edit the transcript and press Plan.")
     task = match[1]
     windows = scope(task)
+    from app_registry import APPS
+    if any(not APPS[m.app].voice_auto for m in windows):
+        raise AssistantError("Review this app before running.")
     if not windows and not re.fullmatch(
             r"(?:open|launch|start) (?:notepad|calculator)(?: then (?:open|launch|start) (?:notepad|calculator))?",task):
         raise AssistantError("Voice Run accepts only launches and window management.")

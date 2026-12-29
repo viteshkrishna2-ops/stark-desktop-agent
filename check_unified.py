@@ -218,7 +218,7 @@ def check_windows(launcher):
     app = launcher(root)
     desktop = FakeWindows()
     try:
-        app.goal.set("Launch Character Map then minimize it then restore it")
+        app.goal.set("Launch Character Map then open Paint then minimize Paint then restore Paint")
         app.begin()
         wait(root,lambda: app.pending,4)
         with patch("window_tasks.Native",return_value=desktop):
@@ -229,15 +229,15 @@ def check_windows(launcher):
             assert ui.dry.get() and ui.approve.instate(["disabled"]) and not desktop.actual
             ui.mode.invoke()
             ui.check.invoke()
-            for count in range(3):
+            for count in range(4):
                 wait(root,lambda: ui.approve.instate(["!disabled"]),4)
                 assert len(desktop.actual)==count
                 ui.approve.invoke()
             wait(root,lambda: not ui.busy)
-            assert desktop.actual==["launch character map","minimize character map","restore character map"]
+            assert desktop.actual==["launch character map","launch paint","minimize paint","restore paint"]
             ui.cancel()
             assert ui.stop.is_set() and ui.approve.instate(["disabled"])
-            print("Unified window review: plan only, three simulated actions and Stop passed",flush=True)
+            print("Unified window review: plan only, four simulated actions and Stop passed",flush=True)
     finally:
         for callback in root.tk.call("after","info"):
             root.after_cancel(callback)

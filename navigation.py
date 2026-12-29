@@ -6,6 +6,7 @@ import os
 import re
 import time
 
+from app_registry import APPS, launcher
 from desktop_focus import windows_user32
 from local_assistant import AssistantError
 
@@ -96,15 +97,16 @@ class Desktop(Windows):
 
     def resolve(self, app):
         from pathlib import Path
-        files = {"notepad": "notepad.exe", "calculator": "calc.exe"}
-        if getattr(self,"window_only",False):
-            files["character map"] = "charmap.exe"
-        if app not in files:
+        spec = APPS.get(app)
+        if not spec or (spec.strategy=="child" and not getattr(self,"window_only",False)):
             raise AssistantError("Unsupported application.")
         folder = c.create_unicode_buffer(32768)
         if not 0 < c.windll.kernel32.GetSystemDirectoryW(folder, len(folder)) < len(folder):
             raise AssistantError("Windows system directory unavailable.")
-        path = Path(folder.value) / files[app]
+        try:
+            path = launcher(spec, Path(folder.value))
+        except (OSError, RuntimeError) as exc:
+            raise AssistantError("Registered application unavailable or ambiguous.") from exc
         if not path.is_file() or path.resolve() != path:
             raise AssistantError("System launcher unavailable.")
         stat = path.stat()
@@ -115,7 +117,7 @@ class Desktop(Windows):
         if proof != self.resolve(app) or stop.is_set():
             raise AssistantError("Launch cancelled or changed.")
         argv = [str(proof[0])]
-        if app == "notepad" and getattr(self, "disposable", False):
+        if APPS[app].strategy=="document" and getattr(self, "disposable", False):
             import tempfile
             from pathlib import Path
             folder = Path(__file__).resolve().parent / "build"
@@ -126,11 +128,16 @@ class Desktop(Windows):
                 argv.append(blank.name)
         if stop.is_set():
             raise AssistantError("Launch cancelled.")
-        if app=="calculator":
+        if APPS[app].strategy=="calculator":
             self.before_calculator = self.foreground()
         process = subprocess.Popen(argv, shell=False, cwd=proof[0].parent)
-        if app=="character map":
-            self.character_process = process
+        if APPS[app].strategy=="child":
+            self.__dict__.setdefault("_children", {})[app] = (process, proof)
+
+    def owns(self, app, target):
+        child = getattr(self, "_children", {}).get(app)
+        return bool(child and child[0].pid==target.pid and child[0].poll() is None
+                    and child[1]==self.resolve(app))
 
     def matches_document(self, target):
         if not target.document:
@@ -182,20 +189,28 @@ class Desktop(Windows):
             image = Path(buf.value)
         finally:
             kernel.CloseHandle(w.HANDLE(process))
-        launched = getattr(self,"character_process",None)
-        if (launched and pid.value==launched.pid and launched.poll() is None
-                and image==self.resolve("character map")[0] and name.value=="#32770"
-                and not api.GetWindow(hwnd,4)):
-            return Target("character map",handle,pid.value,name.value)
+        for app, (child, proof) in getattr(self, "_children", {}).items():
+            if pid.value != child.pid:
+                continue
+            spec = APPS[app]
+            target = Target(app, handle, pid.value, name.value)
+            api.GetWindow.restype = w.HWND
+            api.GetLastActivePopup.restype = w.HWND
+            if (spec.strategy=="child" and image==proof[0] and name.value==spec.window_class
+                    and not api.GetWindow(hwnd,4) and api.GetLastActivePopup(hwnd)==handle
+                    and self.owns(app,target)):
+                return target
+            return None
         if (name.value == "ApplicationFrameWindow"
                 and image == self.resolve("calculator")[0].with_name("ApplicationFrameHost.exe")):
             child_pid = self._calculator_child(handle)
             if child_pid:
                 return Target("calculator", handle, pid.value, name.value, hosted_pid=child_pid)
             return None
-        for app, package, executable in (
-                ("notepad", "Microsoft.WindowsNotepad_", "Notepad.exe"),
-                ("calculator", "Microsoft.WindowsCalculator_", "CalculatorApp.exe")):
+        for app, spec in APPS.items():
+            if spec.strategy=="child":
+                continue
+            package, executable = spec.package, spec.image
             if image.name.lower() != executable.lower():
                 continue
             packaged = (len(image.parts) >= 5 and
@@ -218,12 +233,12 @@ class Desktop(Windows):
         deadline = time.monotonic() + 6
         while not stop.is_set() and time.monotonic() < deadline:
             current = self.foreground()
-            if app=="calculator" and current==getattr(self,"before_calculator",None):
+            if APPS[app].strategy=="calculator" and current==getattr(self,"before_calculator",None):
                 stop.wait(.05)
                 continue
             target = self.identify(current)
             if target and target.title == app and target.handle == self.foreground():
-                if app == "notepad" and getattr(self, "disposable", False):
+                if APPS[app].strategy=="document" and getattr(self, "disposable", False):
                     from dataclasses import replace
                     target = replace(target, document=self.document)
                     if not self.matches_document(target):

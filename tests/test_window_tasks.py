@@ -152,3 +152,99 @@ class WindowTests(unittest.TestCase):
             with self.assertRaises(AssistantError):
                 run.approve()
         self.assertFalse(self.d.actual)
+
+class RegistryTests(unittest.TestCase):
+    goal = "Open Character Map then open Paint then minimize Paint then restore Paint"
+
+    def test_reviewed_and_stopped(self):
+        from task_run import run_task, spoken
+        from unified import Plan
+        stop = Event()
+        proposal = plan(self.goal,stop)
+        d = FakeWindows()
+        self.assertIn("4/4 verified",run_task(proposal,stop,lambda *_:None,d))
+        self.assertEqual(d.actual,["launch character map","launch paint","minimize paint","restore paint"])
+        d = FakeWindows()
+        def cancel(_):
+            if d.actual:
+                stop.set()
+        with self.assertRaises(AssistantError):
+            run_task(proposal,stop,cancel,d)
+        self.assertEqual(d.actual,["launch character map"])
+        for task in ["open paint","stark run open paint confirm"]:
+            with self.assertRaises(AssistantError):
+                spoken(task,Plan)
+
+    def test_untrusted_targets_and_operations(self):
+        from window_tasks import Native
+        from navigation import Desktop
+        from agenda_adapter import DesktopAdapter
+        adapter = DesktopAdapter(Mock(),lambda *_:True)
+        for app,verb in [("paint","calculate"),("paint","write blank"),("paint","send"),
+                         ("paint.exe","launch"),("powershell","launch")]:
+            self.assertFalse(adapter.supports(Mock(app=app,verb=verb)))
+        with self.assertRaises(AssistantError):
+            Desktop.__new__(Desktop).resolve("paint")
+        d = Native.__new__(Native)
+        d.api = Mock()
+        with self.assertRaises(AssistantError):
+            d.change(Target("paint",1,2,"fake"),"save",Event())
+        self.assertFalse(d.api.mock_calls)
+
+    def test_ownership_and_popup(self):
+        from app_registry import APPS
+        from pathlib import Path
+        from window_tasks import Native
+        d = Native.__new__(Native)
+        d.api = api = Mock()
+        api.GetWindow.return_value = 0
+        api.GetLastActivePopup.return_value = 5
+        def pid(hwnd,out):
+            out._obj.value = 12
+            return 1
+        def name(hwnd,out,size):
+            out.value = APPS["paint"].window_class
+            return 1
+        api.GetWindowThreadProcessId.side_effect = pid
+        api.GetClassNameW.side_effect = name
+        proof = (Path("fixture/mspaint.exe"),123)
+        d.resolve = Mock(return_value=proof)
+        child = Mock(pid=12)
+        child.poll.return_value = None
+        d._children = {"paint":(child,proof)}
+        def image(handle,flags,out,size):
+            out.value = str(proof[0])
+            return True
+        with patch("navigation.c.WinDLL",create=True) as dll:
+            kernel = dll.return_value
+            kernel.OpenProcess.return_value = 21
+            kernel.QueryFullProcessImageNameW.side_effect = image
+            target = d.identify(5)
+            self.assertEqual(target.title,"paint")
+            self.assertFalse(d.same_window(Target("paint",5,11,target.window_class)))
+            api.GetLastActivePopup.return_value = 6
+            self.assertFalse(d.same_window(target))
+            api.GetLastActivePopup.return_value = 5
+            api.GetWindow.return_value = 99
+            self.assertFalse(d.same_window(target))
+            api.GetWindow.return_value = 0
+            d.resolve.return_value = (proof[0],124)
+            self.assertFalse(d.same_window(target))
+            d.resolve.return_value = proof
+            child.poll.return_value = 0
+            self.assertFalse(d.same_window(target))
+
+    def test_reviewed_paint_aliases(self):
+        for alias in ["MS Paint","Microsoft Paint","M S Paint"]:
+            self.assertEqual(plan("Please launch "+alias+" then minimize it",Event()).windows,
+                             scope("Open Paint then minimize Paint"))
+        with self.assertRaises(AssistantError):
+            scope("Launch Microsoft Paint then save it")
+
+    def test_restore_requests_normal(self):
+        from window_tasks import Native
+        d = Native.__new__(Native)
+        d.api = Mock()
+        d.state = Mock(side_effect=["minimized","normal"])
+        self.assertEqual(d.change(Target("paint",5,3,"fake"),"restore",Event()),"normal")
+        self.assertEqual(d.api.ShowWindowAsync.call_args.args[1],1)

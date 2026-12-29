@@ -1,5 +1,7 @@
 """Bridge to Stark's trusted desktop controls. Requires a fresh-launch witness."""
 import re
+from app_registry import APPS, CHILDREN
+
 from desktop_agenda import require, WINDOW
 from calculator_controls import Calculation
 from window_tasks import OPS
@@ -17,7 +19,8 @@ class DesktopAdapter:
         self.targets = {}
 
     def supports(self, action):
-        return (callable(self.witness) and
+        return (action.app in APPS and action.verb in APPS[action.app].actions
+                and callable(self.witness) and
                 (action.verb!="calculate" or callable(self.calculator)))
 
     def proof(self, app):
@@ -34,7 +37,8 @@ class DesktopAdapter:
         app,verb = action.app,action.verb
         d = self.d
         timer.check()
-        require(proof==d.resolve(app))
+        require(self.supports(action) and proof==d.resolve(app))
+        strategy = APPS[app].strategy
         if verb=="launch":
             require(app not in self.targets)
             fresh = self.witness(app)
@@ -46,7 +50,7 @@ class DesktopAdapter:
             require(target.title==app and target.pid>0 and target.handle>0
                     and fresh(target) is True and d.same_window(target)
                     and d.foreground()==target.handle and d.state(target)!="minimized")
-            if app=="notepad":
+            if strategy=="document":
                 require(target.document==d.document and
                         re.fullmatch(r"Stark-blank-[A-Za-z0-9_-]+\.txt",target.document))
             self.targets[app] = target
@@ -66,7 +70,7 @@ class DesktopAdapter:
                 require(d.state(target)==OPS[verb])
             return action.label
         require(d.foreground()==target.handle and d.state(target)!="minimized")
-        if verb=="write blank" and app=="notepad":
+        if verb=="write blank" and strategy=="document":
             require(d.document==target.document)
             blank = d.read(target)
             require(not blank.text and blank.start==blank.end==0)
@@ -78,7 +82,7 @@ class DesktopAdapter:
             verify_result(lambda:d.read(target),expected,timer)
             require(d.same_window(target) and d.foreground()==target.handle and d.read(target)==expected)
             return "Verified disposable document text"
-        require(verb=="calculate" and app=="calculator" and self.calculator is not None)
+        require(verb=="calculate" and strategy=="calculator" and self.calculator is not None)
         job = Calculation("calculate "+action.argument,target,self.calculator(target,timer),timer)
         value = job.run(True,lambda *_:timer.check(),planner=lambda g,v,choices,*_:choices[0])
         require(d.same_window(target) and d.foreground()==target.handle)
@@ -88,9 +92,10 @@ class DesktopAdapter:
 def compound(goal):
     # Route only new mixed editor/window requests, never arbitrary app names.
     body = re.sub(r'"[^"]*"', '', goal.lower())
-    return (bool(re.search(r"\bnotepad\b",body)) and goal.count('"')==2
-            and bool(re.search(r"\b(?:character map|maximi[sz]ed?|minimi[sz]ed?|restore|expand)\b",body))
-            and not re.search(r"(?i)\b(?:calculator|existing|append|replace|open file|close|"
+    strategies = {v.strategy for k,v in APPS.items() if re.search(r"\b"+re.escape(k)+r"\b",body)}
+    return ("document" in strategies and "calculator" not in strategies and goal.count('"')==2
+            and bool(re.search(rf"\b(?:{CHILDREN}|maximi[sz]ed?|minimi[sz]ed?|restore|expand)\b",body))
+            and not re.search(r"(?i)\b(?:existing|append|replace|open file|close|"
                               r"unless|if|avoid|except|instead|skip|paste|clipboard|browser)\b",body))
 
 
@@ -100,12 +105,12 @@ def propose(goal,stop):
     require(compound(goal))
     d = Native()
     def witness(app):
-        # Only our unique disposable document or our live Character Map child.
+        # Only our unique disposable document or a pinned live child.
         # No Calculator reuse or targeting of previously open documents.
-        if app=="notepad":
+        if APPS[app].strategy=="document":
             require(not getattr(d,"document",None))
             return lambda t: bool(t.document and t.document==d.document and d.matches_document(t))
-        require(app=="character map" and not getattr(d,"character_process",None))
-        return lambda t: t.pid==d.character_process.pid and d.character_process.poll() is None
+        require(APPS[app].strategy=="child" and app not in getattr(d,"_children",{}))
+        return lambda t: d.owns(app,t)
     return Review(goal,DesktopAdapter(d,witness),stop,
-                  registry=tuple(c for c in REGISTRY if c[0]!="calculator"))
+                  registry=tuple(c for c in REGISTRY if APPS[c[0]].strategy in ("child","document")))

@@ -71,7 +71,7 @@ unconfirmed control stops execution. Check partial results before retrying.
 
 For a new disposable note and a window change, try **Put "Workshop" in Notepad and maximize it**.
 Start local Ollama first. Check the inferred steps, exact text and order before choosing
-**Run reviewed task**. Only the new disposable document and a Character Map process
+**Run reviewed task**. Only the new disposable document and Character Map or Paint processes
 launched for the task are eligible for this combined planner. A verified step count
 covers the listed steps. Check that they match your request. Stop prevents later steps.
 Calculator remains on its separate guarded path.
@@ -90,12 +90,17 @@ empty marker file under build. The text is left unsaved. Windows may
 retain unsaved tabs. The one-review mode accepts one short, non-sensitive
 quoted note and at most one launch of each supported app.
 
-**Open Character Map then minimize it then restore it**
-Window management supports Character Map, Calculator and a disposable
-Notepad window. Up to seven explicit launch, minimize, maximize, restore
-or focus operations are allowed. Only verified targets from this run are
-eligible. An app can reuse a window. Check the proposed scope. Character Map
-and window resizing have been tested with simulated targets only.
+**Open Character Map then open Paint then minimize Paint then restore Paint**
+
+Use Plan and review the steps. Microsoft Paint (also MS Paint) requires a
+registered Store package and explicit review. Voice Run cannot automatically
+launch it. Stark checks each new Paint and Character Map process, executable,
+window class and popup state before managing it. Drawing and saving are unsupported.
+
+Window management also supports Calculator and a disposable Notepad window.
+Up to seven explicit launch, minimize, maximize, restore or focus operations
+are allowed. Restore requests the normal window size. Only verified targets
+from this run are eligible. Some apps may reuse an existing window.
 
 **Find "Weekdays" across https://pages.invalid/index https://pages.invalid/library**
 Choose Continue to review. Keep online off for these fixtures. Turn off

@@ -36,10 +36,8 @@ class Adapter(Protocol):
         ...
 
 
-WINDOW = ("launch", "focus", "maximize", "minimize", "restore")
-REGISTRY = (("notepad", WINDOW + ("write blank",)),
-            ("calculator", WINDOW + ("calculate",)),
-            ("character map", WINDOW))
+from app_registry import APPS, WINDOW
+REGISTRY = tuple((key,spec.actions) for key,spec in APPS.items())
 
 
 def menu(goal, registry):
@@ -73,9 +71,9 @@ def menu(goal, registry):
                 continue
             if verb in WINDOW:
                 choices.append(Action(app,verb))
-            elif verb=="write blank" and app=="notepad" and literal:
+            elif verb=="write blank" and app in APPS and verb in APPS[app].actions and literal:
                 choices.append(Action(app,verb,literal[0]))
-            elif verb=="calculate" and app=="calculator" and expressions:
+            elif verb=="calculate" and app in APPS and verb in APPS[app].actions and expressions:
                 choices.append(Action(app,verb,expressions[0]))
     require(choices and sum(bool(c.argument) for c in choices)==len(literal)+len(expressions))
     return tuple(choices)
