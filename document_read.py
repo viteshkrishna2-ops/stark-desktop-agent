@@ -11,9 +11,10 @@ from pathlib import Path
 import re
 import new_note
 import word_reader
+import pdf_reader
 from web_plan import AssistantError, SENSITIVE, INJECTION, MODEL
 
-NAME = r'[a-zA-Z0-9][a-zA-Z0-9 _-]{0,47}\.(?:txt|md|docx)'
+NAME = r'[a-zA-Z0-9][a-zA-Z0-9 _-]{0,47}\.(?:txt|md|docx|pdf)'
 MAX_BYTES = 32768
 
 
@@ -30,6 +31,8 @@ class Source:
                 "Select up to three verbatim lines using local Ollama.")
         if self.preview:
             mode="Show the first three nonblank lines locally."
+        if self.path.suffix.lower()==".pdf":
+            mode+=" PDF text layer only, no OCR. Page and extracted line numbers."
         if self.path.suffix.lower()==".docx":
             mode=mode.replace("lines","paragraphs")+" Body text only, including table cells."
         return ("Read only "+str(self.path)+"\n"+mode+
@@ -45,9 +48,9 @@ def inspect(path,stop,proof=None,hold=None):
     """Open only the final component after pinning all ancestors. Plan reads metadata only."""
     guard(stop)
     if os.name!="nt" or path.parent!=new_note.ROOT or not re.fullmatch(NAME,path.name,re.I|re.ASCII):
-        raise AssistantError("Choose one .txt, .md or .docx file in Stark Notes.")
+        raise AssistantError("Choose one .txt, .md, .docx or .pdf file in Stark Notes.")
     new_note.destination(path.stem+".txt")
-    limit=word_reader.MAX_PACKAGE if path.suffix.lower()==".docx" else MAX_BYTES
+    limit={".docx":word_reader.MAX_PACKAGE,".pdf":pdf_reader.MAX_BYTES}.get(path.suffix.lower(),MAX_BYTES)
     kernel=c.WinDLL("kernel32",use_last_error=True)
     if not re.fullmatch(r"[A-Za-z]:",path.drive) or kernel.GetDriveTypeW(path.anchor)!=3:
         raise AssistantError("Local fixed drive required.")
@@ -68,7 +71,7 @@ def inspect(path,stop,proof=None,hold=None):
                 raise AssistantError("File identity unavailable.")
             if (info[0] & (0x400|0x10|0x1000|0x40000|0x400000) or info[10]!=1
                     or info[8] or not 0<info[9]<=limit or kernel.GetFileType(h)!=1):
-                raise AssistantError("Use a nonempty, local, unlinked file within the size limit (DOCX 2 MiB, text 32 KiB).")
+                raise AssistantError("Use a nonempty, local, unlinked file within the size limit (PDF 4 MiB, DOCX 2 MiB, text 32 KiB).")
             buf=c.create_unicode_buffer(32768)
             if not kernel.GetFinalPathNameByHandleW(h,buf,len(buf),0) or buf.value!="\\\\?\\"+str(path):
                 raise AssistantError("Use the exact file name and case, without aliases.")
@@ -91,7 +94,7 @@ def inspect(path,stop,proof=None,hold=None):
 def parse_source(goal,stop,prior=None,last=None):
     if len(goal)>360 or not goal.isprintable():
         return None
-    text=re.sub(r'(?i) dot (txt|md|docx|text)\b',lambda m:"."+("txt" if m[1].lower()=="text" else m[1].lower()),goal)
+    text=re.sub(r'(?i) dot (txt|md|docx|pdf|text)\b',lambda m:"."+("txt" if m[1].lower()=="text" else m[1].lower()),goal)
     preview=bool(re.match(r"(?i)^(?:(?:please|now) )?(?:read|show) ",text))
     m=re.fullmatch(r'(?i)(?:(?:please|now) )?(?:summari[sz]e |read |show |(?:find|extract) "?([a-z0-9][a-z0-9 ,_-]{0,59})"? (?:in|from) )'
                    rf'(?:the file |stark notes )?({NAME}|it|that file|my last note)'
@@ -174,7 +177,21 @@ def read(job,stop,progress,selector=select):
     progress("Reading "+job.path.name)
     data=inspect(job.path,stop,job.proof)
     word=job.path.suffix.lower()==".docx"
-    if word:
+    pdf=job.path.suffix.lower()==".pdf"
+    refs={}
+    missing=0
+    if pdf:
+        progress("Reading the PDF text layer in a separate local process")
+        pages=pdf_reader.extract(data,lambda:guard(stop))
+        lines=[]
+        for page,content in enumerate(pages,1):
+            if not content.strip():
+                missing+=1
+            for number,value in enumerate(content.split("\n"),1):
+                lines.append(value)
+                refs[len(lines)]=f"p{page} L{number}"
+        text="\n".join(lines)
+    elif word:
         progress("Checking package and reading Word body paragraphs locally")
         text=word_reader.extract(data,lambda:guard(stop))
     else:
@@ -195,13 +212,15 @@ def read(job,stop,progress,selector=select):
     elif job.phrase:
         chosen=[i for i,s in rows.items() if job.phrase.casefold() in s.casefold()]
         if not chosen:
+            if missing:
+                raise AssistantError("No text match. Some PDF pages lack text. OCR not available.")
             raise AssistantError("No exact match. Nothing saved.")
         label="Matches "+str(min(len(chosen),3))+" of "+str(len(chosen))
         chosen=chosen[:3]
     else:
         label="Key paragraphs" if word else "Key lines"
         if len(rows)>60 or len(text)>4500:
-            if not word:
+            if not (word or pdf):
                 raise AssistantError("Summary limit is 60 nonblank lines and 4500 characters. Try Find.")
             # Keep explicit decisions and a spread of paragraphs across the document.
             keys=list(rows)
@@ -215,7 +234,7 @@ def read(job,stop,progress,selector=select):
                     candidates[i]=rows[i]
             if not candidates:
                 raise AssistantError("Paragraphs too long for a short summary. Try Find.")
-            label=f"Sampled {len(candidates)} of {len(rows)} paragraphs"
+            label=f"Sampled {len(candidates)} of {len(rows)} "+("paragraphs" if word else "lines")
         progress("Local Ollama is selecting source lines" if len(candidates)>3 else "Checking source lines")
         guard(stop)
         chosen=selector(candidates.copy()) if len(candidates)>3 else list(candidates)
@@ -229,13 +248,16 @@ def read(job,stop,progress,selector=select):
             chosen=chosen[:2]+important[:1]
     def excerpt(i):
         value=rows[i]
-        if word and len(value)>170:
+        ref=refs[i] if pdf else ("P" if word else "L")+str(i)
+        if (word or pdf) and len(value)>170:
             match=re.search(re.escape(job.phrase),value,re.I) if job.phrase else None
             if job.phrase and not match:
                 raise AssistantError("Cannot verify exact match position.")
             start=max(0,match.start()-65) if match else 0
-            return f"P{i}[{start+1}-{min(len(value),start+170)}]: "+value[start:start+170]
-        return ("P" if word else "L")+str(i)+": "+value
+            return f"{ref}[{start+1}-{min(len(value),start+170)}]: "+value[start:start+170]
+        return ref+": "+value
+    if missing:
+        label+=f" | {missing} pages without text (no OCR)"
     body="Source "+job.path.name+" | "+label+"\n"+"\n".join(excerpt(i) for i in sorted(chosen))
     if len(body)>650:
         raise AssistantError("Selected lines exceed the note limit. Try a narrower match.")

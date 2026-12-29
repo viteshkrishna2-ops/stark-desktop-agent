@@ -21,6 +21,7 @@ def check(launcher):
     check_draft(launcher)
     check_documents(launcher)
     check_documents(launcher,word=True)
+    check_documents(launcher,pdf=True)
     check_rendered(launcher)
     check_site(launcher)
     check_agenda(launcher)
@@ -685,7 +686,7 @@ def check_draft(launcher):
         root.destroy()
 
 
-def check_documents(launcher,live=False,word=False):
+def check_documents(launcher,live=False,word=False,pdf=False):
     import tkinter as tk
     import tempfile
     from pathlib import Path
@@ -709,10 +710,11 @@ def check_documents(launcher,live=False,word=False):
     try:
         with tempfile.TemporaryDirectory(dir=scratch) as tmp, patch.object(new_note,"ROOT",Path(tmp)):
             from word_fixture import LINES,sample
-            src=Path(tmp)/("brief.docx" if word else "brief.md")
-            prefix="P" if word else "L"
+            from pdf_fixture import sample as pdf_sample
+            src=Path(tmp)/("brief.pdf" if pdf else "brief.docx" if word else "brief.md")
+            refs=["p2 L1","p1 L2"] if pdf else ["P4","P2"] if word else ["L4","L2"]
             data="\n".join(LINES)
-            original=sample() if word else data.encode()
+            original=pdf_sample() if pdf else sample() if word else data.encode()
             src.write_bytes(original)
             plan_task("Find deadline in "+src.name+" and save as cancelled.txt")
             app.stop()
@@ -721,11 +723,11 @@ def check_documents(launcher,live=False,word=False):
             plan_task("Find deadline in "+src.name)
             assert str(src) in app.status.get()
             approve()
-            assert app.dialogue.result.endswith(prefix+"4: Deadline is Friday."),app.status.get()
+            assert app.dialogue.result.endswith(refs[0]+": Deadline is Friday."),app.status.get()
             print(src.suffix,"Exact excerpt",round(monotonic()-t,3),"s",flush=True)
             plan_task("Now find venue in it")
             approve()
-            assert app.dialogue.result.endswith(prefix+"2: Venue is Room B."),app.status.get()
+            assert app.dialogue.result.endswith(refs[1]+": Venue is Room B."),app.status.get()
             expected=app.dialogue.result
             plan_task("Save that as venue.txt")
             assert isinstance(app.pending,document_read.Copy)
@@ -742,10 +744,14 @@ def check_documents(launcher,live=False,word=False):
             assert isinstance(app.pending,document_read.Copy),app.status.get()
             out=Path(tmp)/"summary.txt"
             expected=app.pending.body
-            assert not out.exists() and prefix+"4: Deadline is Friday." in expected
+            assert not out.exists() and refs[0]+": Deadline is Friday." in expected
             for line in expected.splitlines()[1:]:
                 n,body=line.split(": ",1)
-                assert data.splitlines()[int(n[1:])-1]==body
+                if pdf:
+                    page,line=n.split(" L")
+                    assert LINES[(int(page[1:])-1)*3+int(line)-1]==body
+                else:
+                    assert data.splitlines()[int(n[1:])-1]==body
             approve()
             assert out.read_bytes()==expected.encode() and src.read_bytes()==original
             print("Reviewed summary to disk",round(monotonic()-t,3),"s, local model" if live else "s, fixture selector",flush=True)

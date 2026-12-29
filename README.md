@@ -565,7 +565,7 @@ the hidden launcher. A foreground Notepad run is still needed on each target bui
 ## Read one file in Stark Notes
 
 Use an exact filename, including case, in the **Stark Notes** folder beside
-the launcher. Supported files include UTF-8 .txt or .md up to 32 KiB and simple .docx up to 2 MiB.
+the launcher. Supported files include UTF-8 .txt or .md up to 32 KiB, simple .docx up to 2 MiB and text-layer .pdf up to 4 MiB.
 Stark checks metadata for the named file while planning. Review the full path
 before running. No folder search or reading other files is needed.
 
@@ -606,4 +606,22 @@ to locate specific wording across all supported paragraphs.
 
 Word does not need to be installed. No archive files are unpacked to disk.
 Encrypted documents, macros, external relationships, tracked changes, fields
-and some complex templates are rejected. PDF is unsupported.
+and some complex templates are rejected.
+
+### Text-layer PDF files
+
+Put a single named file in **Stark Notes**. Try **Find deadline in Brief.pdf**,
+**Now find venue in it** or **Summarize Brief.pdf then save as summary.txt**.
+Check the reviewed source, excerpts and destination. For a fresh checkout install
+the pinned requirements in Stark's Python environment. PDF support uses pypdf 7.4.2.
+
+A separate Python process receives only the reviewed bytes through a pipe.
+The Windows reader limits input to 4 MiB, 32 pages, 16000 extracted characters
+per page and 64000 overall, with a 256 MiB process memory cap and a 10-second
+worker timeout. No viewer or document actions are launched. Encrypted files,
+forms, attachments, action links and complex or damaged files may be refused.
+
+**p2 L1** means page two, first extracted line. Reading order and line breaks
+can differ from the printed layout. Long excerpts include character ranges.
+Large summaries use a labeled sample. Pages without extracted text are flagged.
+No OCR is provided. A scanned document needs a searchable text layer.
