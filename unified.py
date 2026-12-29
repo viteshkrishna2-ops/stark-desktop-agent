@@ -8,6 +8,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
+from note_draft import Draft, parse_draft, run as run_draft
 from new_note import Note, ReadNote, parse_note, from_result, save
 from workflow import parse
 from site_search import Request as SiteRequest, parse_site, search as site_search
@@ -123,6 +124,7 @@ class Launcher:
         self.cancel = threading.Event()
         self.pending = None
         self.dialogue = Dialogue()
+        self.last_note = None
         self.note_deadline = 0
         root.title("Stark   /   Local assistant")
         root.attributes("-topmost", True)
@@ -337,12 +339,13 @@ class Launcher:
         except AssistantError as exc:
             self.status.set(str(exc))
             return
+        last_note = self.last_note
         previous = self.dialogue.result
         self.dialogue.set_goal(goal)
         self.status.set("Planning locally...")
         def work():
             try:
-                result = parse_note(goal,previous) or parse_site(goal) or (propose(goal,token) if compound(goal) else plan(goal,token))
+                result = parse_draft(goal,last_note) or parse_note(goal,previous) or parse_site(goal) or (propose(goal,token) if compound(goal) else plan(goal,token))
             except Exception as exc:
                 result = str(exc)
             self.events.put((token,result))
@@ -363,6 +366,8 @@ class Launcher:
                         continue
                     self.status.set(result["message"])
                     if result.get("final"):
+                        if "saved_note" in result:
+                            self.last_note = result["saved_note"]
                         self.dialogue.finished(result["message"])
                         self.entry.configure(state="normal")
                         if self.talk_end:
@@ -387,7 +392,7 @@ class Launcher:
                             self.status.set("Check the transcript before planning.")
                     else:
                         self.status.set("No speech recognized.")
-                elif isinstance(result,(Note,ReadNote,SiteRequest)):
+                elif isinstance(result,(Draft,Note,ReadNote,SiteRequest)):
                     self.entry.configure(state="normal")
                     self.note_deadline = time.monotonic()+90
                     if isinstance(result,Note):
@@ -457,9 +462,34 @@ class Launcher:
 
     def start_run(self):
         proposal = self.pending
-        if isinstance(proposal,(Note,ReadNote)) and time.monotonic()>=self.note_deadline:
+        if isinstance(proposal,(Draft,Note,ReadNote)) and time.monotonic()>=self.note_deadline:
             self.reset_task()
             self.status.set("Note review expired. Plan again.")
+            return
+        if isinstance(proposal,Draft):
+            if self.cancel.is_set() or proposal.source is not self.last_note:
+                self.stop()
+                return
+            token=self.cancel
+            self.pending=None
+            self.run_button.pack_forget()
+            self.entry.configure(state="disabled")
+            self.dialogue.started()
+            def draft_work():
+                def update(msg):
+                    self.events.put((token,{"message":msg}))
+                try:
+                    text=run_draft(proposal,token,update)
+                    if text!=proposal.body:
+                        raise AssistantError("Readback changed.")
+                    msg="Verified Notepad draft:\n"+text
+                except AssistantError as exc:
+                    msg=str(exc)+" Inspect any partial draft. Original unchanged."
+                except Exception:
+                    msg="Draft unconfirmed. Check Notepad before retrying. Original unchanged."
+                self.events.put((token,{"message":msg,"final":True}))
+            self.worker=threading.Thread(target=draft_work,daemon=True)
+            self.worker.start()
             return
         if isinstance(proposal,Note):
             if self.cancel.is_set():
@@ -478,7 +508,10 @@ class Launcher:
                     msg = str(exc)
                 except Exception:
                     msg = "Save uncertain. Inspect "+str(proposal.path)
-                self.events.put((token,{"message":msg,"final":True,"file":True}))
+                event={"message":msg,"final":True,"file":True}
+                if msg=="Saved and verified "+str(proposal.path):
+                    event["saved_note"]=proposal
+                self.events.put((token,event))
             self.worker = threading.Thread(target=write_note,daemon=False)
             self.worker.start()
             return

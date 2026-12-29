@@ -18,6 +18,7 @@ def check(launcher):
     import tkinter as tk
     check_talk(launcher)
     check_notes(launcher)
+    check_draft(launcher)
     check_rendered(launcher)
     check_site(launcher)
     check_agenda(launcher)
@@ -581,6 +582,102 @@ def check_rendered(launcher):
         else:
             raise AssertionError("Stop ignored")
         print("Rendered note, stale link, wrong destination, Stop and login guards passed",flush=True)
+    finally:
+        root.after_cancel(app.timer)
+        root.destroy()
+
+
+def check_draft(launcher):
+    """Real native editor and files. Substitute only Notepad hosting and UIA probe."""
+    import ctypes as c
+    from ctypes import wintypes as w
+    from pathlib import Path
+    import os
+    import tkinter as tk
+    import tempfile
+    import new_note
+    import note_draft
+    from navigation import Target
+    from editor import Editor
+    u=c.WinDLL("user32")
+    u.CreateWindowExW.restype=w.HWND
+    u.SendMessageW.restype=c.c_ssize_t
+
+    class HiddenEditor:
+        api=u
+        document="Stark-blank-test.txt"
+        def resolve(self,app):
+            assert app=="notepad"
+            return ("isolated",)
+        def launch(self,app,proof,timer):
+            assert proof==self.resolve(app)
+            self.root=u.CreateWindowExW(0,"STATIC","Stark test",0,0,0,320,100,None,None,None,None)
+            self.child=u.CreateWindowExW(0,"Edit","",0x50000004,0,0,300,80,w.HWND(self.root),None,None,None)
+            assert self.root and self.child and not u.IsWindowVisible(w.HWND(self.root))
+        def wait_for(self,app,timer):
+            self.target=Target(app,self.root,os.getpid(),"Static",self.document)
+            return self.target
+        def foreground(self):
+            return self.root
+        def same_window(self,target):
+            return target==self.target and u.IsChild(w.HWND(self.root),w.HWND(self.child))
+        def read(self,target):
+            assert self.same_window(target)
+            buf=c.create_unicode_buffer(1024)
+            u.SendMessageW(w.HWND(self.child),13,len(buf),buf)
+            sel=u.SendMessageW(w.HWND(self.child),0xB0,0,0)
+            def offset(i):
+                return len(buf.value[:i].replace("\r\n","\n"))
+            return Editor(self.child,buf.value.replace("\r\n","\n"),offset(sel&65535),offset(sel>>16))
+
+    class FixtureControl(note_draft.EditControl):
+        def __init__(self,desktop):
+            self.desktop=desktop
+        def verify(self,target,editor,timer):
+            assert self.desktop.read(target)==editor
+
+    def run(job,stop,progress):
+        d=HiddenEditor()
+        try:
+            return note_draft.run(job,stop,progress,d,FixtureControl(d))
+        finally:
+            if getattr(d,"root",None):
+                u.DestroyWindow(w.HWND(d.root))
+
+    root=tk.Tk()
+    root.withdraw()
+    app=launcher(root)
+    def submit(task):
+        app.goal.set(task)
+        app.begin()
+        wait(root,lambda:app.pending,5)
+    def approve():
+        app.run_button.invoke()
+        wait(root,lambda:app.entry.cget("state")=="normal",5)
+    scratch=Path(__file__).absolute().parent/"build"
+    scratch.mkdir(exist_ok=True)
+    try:
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp, patch.object(new_note,"ROOT",Path(tmp)/"notes"), \
+                patch(launcher.__module__+".run_draft",side_effect=run) as adapter:
+            submit('Create a note "Workshop" and save it as original.txt')
+            approve()
+            assert app.last_note.body=="Workshop",app.status.get()
+            command="Append Room B to my last note in Notepad"
+            submit(command)
+            app.stop()
+            assert not adapter.called
+            t=monotonic()
+            app.queue_spoken(command)
+            wait(root,lambda:app.pending,5)
+            assert not adapter.called and "Workshop\nRoom B" in app.status.get()
+            approve()
+            assert app.dialogue.result=="Verified Notepad draft:\nWorkshop\nRoom B",app.status.get()
+            elapsed=monotonic()-t
+            submit("Save that as revised.txt")
+            approve()
+            assert (new_note.ROOT/"original.txt").read_bytes()==b"Workshop"
+            assert (new_note.ROOT/"revised.txt").read_bytes()==b"Workshop\nRoom B"
+            print("Hidden native Edit draft",round(elapsed,3),"s, with verified new file",round(monotonic()-t,3),"s",flush=True)
     finally:
         root.after_cancel(app.timer)
         root.destroy()

@@ -49,6 +49,8 @@ def prepare(name,text):
 
 
 def from_result(name,result):
+    if result.startswith("Verified Notepad draft:\n"):
+        return prepare(name,result.split("\n",1)[1])
     if not result.startswith(("Page match from https://","Calculator result verified:")):
         raise AssistantError("No verified page match or Calculator result to save.")
     return prepare(name,result)

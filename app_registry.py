@@ -19,11 +19,12 @@ class App:
     window_class: str = ""
     voice_auto: bool = False
     aliases: tuple = ()
+    reviewed: tuple = ()
 
 
 APPS = MappingProxyType({
     "notepad": App("notepad.exe", "document", WINDOW + ("write blank",),
-                   "Microsoft.WindowsNotepad_", "Notepad.exe", voice_auto=True),
+                   "Microsoft.WindowsNotepad_", "Notepad.exe", voice_auto=True, reviewed=("append copy",)),
     "calculator": App("calc.exe", "calculator", WINDOW + ("calculate",),
                       "Microsoft.WindowsCalculator_", "CalculatorApp.exe", voice_auto=True),
     "character map": App("charmap.exe", "child", window_class="#32770", voice_auto=True),

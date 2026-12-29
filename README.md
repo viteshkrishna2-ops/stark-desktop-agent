@@ -538,3 +538,26 @@ Only plain UTF-8 HTML up to 1.5 MB is supported. Redirects, authentication,
 downloads and form submission are unsupported. External scripts, live data
 requests and stylesheets are blocked. Text may differ from the connected site.
 Stop prevents subsequent steps but cannot retract an already issued request.
+
+## Extend a note in a new Notepad draft
+
+For a fresh checkout, run **check-draft.cmd** once with Stark closed. The command
+builds the read-only UI Automation verifier with Windows .NET Framework and
+checks it on a hidden native Edit control. No microphone or app input is needed.
+
+1. Create a note saying Workshop and save it as original.txt
+2. Append Room B to my last note in Notepad
+3. Save that as revised.txt
+
+Review each task. Step 2 uses the last successful save in this running session.
+Stark shows the source name and combined text. It opens a new scratch document,
+copies the in-memory version, appends one line, then checks the control, caret
+and exact text. Keep the new Notepad document focused until this completes.
+The source file is never reopened. Step 3 saves the last verified snapshot,
+excluding any manual edits after verification. Use a new filename.
+
+Only short non-sensitive ASCII drafts are supported. The action requires an
+English Notepad title and a compatible UI Automation text provider. Stop or
+a failed check can leave a partial draft. Inspect it before retrying. Scratch
+documents use the build folder. Automated tests cover native Edit controls and
+the hidden launcher. A foreground Notepad run is still needed on each target build.
