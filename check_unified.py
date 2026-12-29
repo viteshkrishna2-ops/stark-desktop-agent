@@ -19,6 +19,7 @@ def check(launcher):
     check_talk(launcher)
     check_notes(launcher)
     check_draft(launcher)
+    check_selection(launcher)
     check_documents(launcher)
     check_documents(launcher,word=True)
     check_documents(launcher,pdf=True)
@@ -686,6 +687,79 @@ def check_draft(launcher):
         root.destroy()
 
 
+def check_selection(launcher):
+    """Exercise the real launcher and filesystem. Supply only the dialog's response."""
+    import tempfile
+    import tkinter as tk
+    from pathlib import Path
+    import document_read as docs
+    import new_note
+    from note_draft import Excerpt
+    from word_fixture import sample
+
+    root=tk.Tk()
+    root.withdraw()
+    app=launcher(root)
+    def spoken(text):
+        app.goal.set(text)
+        app.queue_spoken(text)
+        wait(root,lambda:app.pending,6)
+    def approve():
+        app.run_button.invoke()
+        wait(root,lambda:app.entry.cget("state")=="normal",8)
+    try:
+        scratch=Path(__file__).absolute().parent/"build"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp, \
+                patch.object(new_note,"ROOT",Path(tmp)/"Notes"), \
+                patch("tkinter.filedialog.askopenfilename") as dialog:
+            path=Path(tmp)/"Meeting (v2).docx"
+            path.write_bytes(sample())
+            dialog.return_value=""
+            app.goal.set("Unfinished request")
+            app.pick_file()
+            assert not app.pending and "cancelled" in app.status.get()
+            assert app.goal.get()=="Unfinished request"
+            dialog.return_value=str(path)
+            app.pick_file()
+            wait(root,lambda:app.pending,6)
+            assert app.pending.preview and app.pending.picked
+            app.goal.set("Edited")
+            assert not app.pending
+            with patch.object(docs,"read",wraps=docs.read) as reader:
+                spoken("Could you find the deadline in the selected file?")
+                assert str(path) in app.status.get() and not reader.called
+                approve()
+                assert "P4: Deadline is Friday." in app.dialogue.result
+            spoken("What about the venue?")
+            assert app.pending.path==path
+            approve()
+            assert "P2: Venue is Room B." in app.dialogue.result
+            expected=app.dialogue.result
+            spoken("Save that as meeting notes.")
+            assert isinstance(app.pending,docs.Copy) and not app.pending.path.exists()
+            approve()
+            assert (new_note.ROOT/"meeting notes.txt").read_bytes()==expected.encode()
+            spoken("Show me a summary of this document.")
+            with patch.object(docs,"select",side_effect=AssertionError("Unexpected model request")):
+                approve()
+            assert "labeled facts" in app.dialogue.result and "P4: Deadline" in app.dialogue.result
+            spoken("Put that in Notepad.")
+            assert isinstance(app.pending,Excerpt)
+            path.write_bytes(b"Changed")
+            with patch("note_draft.Desktop") as desktop:
+                approve()
+                assert "changed" in app.status.get() and not desktop.called
+            with patch(launcher.__module__+".run_task") as execute:
+                spoken("Open Notepad and type Workshop starts Friday.")
+                assert 'type "Workshop starts Friday"' in app.pending.task and not execute.called
+                app.stop()
+            print("Chosen file, cancel, spoken review, follow-up, save, labeled summary and stale draft passed",flush=True)
+    finally:
+        root.after_cancel(app.timer)
+        root.destroy()
+
+
 def check_documents(launcher,live=False,word=False,pdf=False):
     import tkinter as tk
     import tempfile
@@ -754,7 +828,8 @@ def check_documents(launcher,live=False,word=False,pdf=False):
                     assert data.splitlines()[int(n[1:])-1]==body
             approve()
             assert out.read_bytes()==expected.encode() and src.read_bytes()==original
-            print("Reviewed summary to disk",round(monotonic()-t,3),"s, local model" if live else "s, fixture selector",flush=True)
+            method="labeled facts" if " | labeled facts" in expected else "local model" if live else "fixture selector"
+            print("Reviewed summary to disk",round(monotonic()-t,3),"s,",method,flush=True)
             plan_task("Find deadline in "+src.name+" and save as stale.txt")
             approve()
             src.write_bytes(b"Changed")

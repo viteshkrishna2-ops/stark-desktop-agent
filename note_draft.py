@@ -1,4 +1,5 @@
-"""Reviewed Notepad drafts from a verified in-memory note. No file is reopened."""
+"""Reviewed Notepad drafts from a saved note or a rechecked document result."""
+from contextlib import ExitStack
 import base64
 import ctypes as c
 from ctypes import wintypes as w
@@ -8,6 +9,8 @@ import re
 import subprocess
 
 from app_registry import APPS
+from command_language import request
+from document_read import Evidence
 from editor import verify_result
 from navigation import Desktop
 from new_note import Note, prepare
@@ -29,7 +32,27 @@ class Draft:
                 ". Original unchanged. Add one line and verify:\n"+self.body)
 
 
-def parse_draft(goal,last):
+@dataclass(frozen=True)
+class Excerpt:
+    evidence: Evidence
+
+    @property
+    def body(self):
+        return self.evidence.body
+
+    def review(self):
+        return ("Recheck "+str(self.evidence.source.path)+
+                "\nCopy this result to a fresh, unsaved Notepad document. Original unchanged.\n"+self.body)
+
+
+def parse_draft(goal,last,evidence=None):
+    if re.fullmatch(r"(?i)(?:put|copy|write|open|show) (?:that|it|this|the result|the summary|the excerpt) "
+                    r"(?:in|to|into) (?:a new )?note ?pad[.!?]?",request(goal)):
+        if not evidence:
+            raise AssistantError("Read a document in this session first.")
+        job=Excerpt(evidence)
+        validate(job)
+        return job
     m=re.fullmatch(r'(?i)(?:please )?(?:append|add) (.{1,180}?) (?:to|at the end of) '
                    r'(?:(?:my|the) )?(?:last |last saved |previous )?note in notepad[.!?]?',goal)
     if not m:
@@ -47,6 +70,11 @@ def parse_draft(goal,last):
 
 
 def validate(draft):
+    if isinstance(draft,Excerpt):
+        if not draft.body.isascii() or not draft.body.startswith("Source "):
+            raise AssistantError("Notepad requires a short ASCII excerpt. Try saving as a new text file.")
+        prepare("excerpt.txt",draft.body)
+        return
     if ("append copy" not in APPS["notepad"].reviewed or
             prepare(draft.source.name,draft.source.body)!=draft.source or
             not draft.body.isascii() or not draft.addition.strip() or
@@ -102,6 +130,16 @@ def run(draft,stop,progress,desktop=None,control=None):
     validate(draft)
     timer=Limit(stop)
     timer.check()
+    with ExitStack() as hold:
+        if isinstance(draft,Excerpt):
+            draft.evidence.verify(timer,hold)
+            parts=((draft.body,"Copying the reviewed excerpt"),)
+        else:
+            parts=((draft.source.body,"Copying the reviewed note"),("\n"+draft.addition,"Appending the reviewed line"))
+        return write_parts(parts,timer,progress,desktop,control)
+
+
+def write_parts(parts,timer,progress,desktop,control):
     control=control or EditControl()
     desktop=desktop or Desktop()
     desktop.disposable=True
@@ -123,7 +161,7 @@ def run(draft,stop,progress,desktop=None,control=None):
     if current.text or current.start or current.end or not current.handle:
         raise AssistantError("Fresh empty editor required.")
     control.verify(target,current,timer)
-    for text,label in ((draft.source.body,"Copying the reviewed note"),("\n"+draft.addition,"Appending the reviewed line")):
+    for text,label in parts:
         progress(label)
         expected=current.after({"type":"text","text":text})
         if read()!=current or desktop.resolve("notepad")!=proof:

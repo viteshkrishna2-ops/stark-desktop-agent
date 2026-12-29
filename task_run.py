@@ -9,6 +9,7 @@ from window_tasks import Run, scope
 from workflow import parse, Workflow
 from calculator_controls import Calculation, arithmetic
 from native_calculator import NativeCalculator
+from command_language import direct_launch, request
 from pathlib import Path
 
 
@@ -54,17 +55,16 @@ def eligible(proposal):
 
 def spoken(text,plan_type):
     # Called only after explicit one-session spoken execution consent.
+    if not text.isprintable() or len(text)>600:
+        raise AssistantError("Use one short, complete command.")
     text = " ".join(text.lower().split()).rstrip(".!?")
-    if text in ("cancel","stop","stark stop","stark cancel"):
+    if request(text) in ("cancel","stop","stop listening"):
         return None
     calc = arithmetic(text)
     if calc:
         return plan_type(text,calculation=calc)
-    direct = re.fullmatch(
-        r"(?:(?:please|can you|could you|would you) )?(?:open|launch|start|bring up) "
-        r"(?:the )?(calculator|character map|note ?pad)(?: app)?(?:,? please)?",text)
-    if direct:
-        task = "open "+direct[1].replace("note pad","notepad")
+    task = direct_launch(text)
+    if task:
         return plan_type(task,windows=scope(task))
     match = re.fullmatch(r"stark[, ]+run[, ]+([a-z ,]+?)[, ]+confirm",text)
     if not match:

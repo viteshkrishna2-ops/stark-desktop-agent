@@ -25,7 +25,7 @@ class Move:
 
 
 def scope(goal):
-    text = goal.lower().strip().rstrip(".")
+    text = goal.lower().strip().rstrip(".!?")
     for name,spec in APPS.items():
         for alias in spec.aliases:
             text = re.sub(r"\b"+re.escape(alias)+r"\b",name,text)

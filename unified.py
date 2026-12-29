@@ -1,6 +1,7 @@
 """One task field. Planning never grants execution authority."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import permutations
+from pathlib import Path
 import time
 import queue
 import re
@@ -9,7 +10,8 @@ import tkinter as tk
 from tkinter import ttk
 
 import document_read as documents
-from note_draft import Draft, parse_draft, run as run_draft
+from command_language import direct_launch, request, spoken_draft
+from note_draft import Draft, Excerpt, parse_draft, run as run_draft
 from new_note import Note, ReadNote, parse_note, from_result, save
 from workflow import parse
 from site_search import Request as SiteRequest, parse_site, search as site_search
@@ -167,7 +169,7 @@ class Launcher:
         self.turns = 0
         self.talk_callback = None
         root.bind("<Unmap>",lambda event:self.stop() if event.widget is root and self.talk_end else None)
-        self.status = tk.StringVar(value="Say 'Open Calculator' with Speak and run, or type a task and press Enter.")
+        self.status = tk.StringVar(value="Speak and run, type a task and press Enter, or press Ctrl+O to review a local file.")
         tk.Label(p,textvariable=self.status,wraplength=500,justify="left",bg=p["bg"],fg="#bfcad4",
                  font=("Segoe UI",10)).pack(anchor="w")
         self.restart = False
@@ -181,6 +183,7 @@ class Launcher:
         self.voice_until = {}
         self.finish = None
         root.bind("<Escape>",lambda _:self.stop())
+        root.bind("<Control-o>",self.pick_file)
         root.protocol("WM_DELETE_WINDOW",self.close)
         self.timer = root.after(60,self.poll)
 
@@ -300,8 +303,13 @@ class Launcher:
     def stop(self):
         self.end_talk()
         self.voice_until = {}
+        self.drop_pages()
         self.reset_task()
         self.status.set("Stopped. Check any action already in progress.")
+
+    def drop_pages(self):
+        if self.evidence and self.evidence.pages:
+            self.evidence=replace(self.evidence,pages=(),expires=0)
 
     def reset_task(self):
         self.cancel.set()
@@ -324,6 +332,44 @@ class Launcher:
         except Exception as exc:
             self.status.set(str(exc))
 
+    def pick_file(self,event=None,choice=None):
+        from tkinter import filedialog
+        if self.talk_end or self.finish or (getattr(self,"worker",None) and self.worker.is_alive()):
+            self.status.set("Finish or stop the current task before choosing a file.")
+            return "break"
+        self.reset_task()
+        self.cancel=token=threading.Event()
+        self.status.set("Choose one local file. Review the path before reading.")
+        try:
+            path=filedialog.askopenfilename(parent=self.root,title="Choose one local document",
+                filetypes=[("Documents","*.txt *.md *.docx *.pdf"),("Text","*.txt *.md"),
+                           ("Word","*.docx"),("PDF","*.pdf")])
+        except tk.TclError:
+            path=""
+        if token.is_set() or self.cancel is not token:
+            return "break"
+        if not path:
+            self.status.set("Selection cancelled. No document read.")
+            return "break"
+        if choice is None:
+            self.goal.set("Read this file")
+            self.dialogue.set_goal(self.goal.get())
+            self.evidence=None
+            choice=documents.Pick()
+            self.cancel=token=threading.Event()
+        self.status.set("Checking file identity locally...")
+        def check():
+            try:
+                result=choice.bind(Path(path),token)
+            except AssistantError as exc:
+                result=str(exc)
+            except Exception:
+                result="Cannot verify the selected file. Choose a regular local file."
+            self.events.put((token,result))
+        self.worker=threading.Thread(target=check,daemon=True)
+        self.worker.start()
+        return "break"
+
     def begin(self):
         if self.talk_end:
             return
@@ -344,16 +390,23 @@ class Launcher:
         last_note = self.last_note
         previous = self.dialogue.result
         evidence = self.evidence if self.evidence and previous==self.evidence.body else None
-        self.evidence = None
+        self.evidence = evidence
         self.dialogue.set_goal(goal)
         self.status.set("Planning locally...")
         def work():
             try:
                 result = documents.parse_source(goal,token,evidence.source if evidence else None,last_note)
                 if not result:
-                    result = parse_draft(goal,last_note) or parse_note(goal,previous) or parse_site(goal) or (propose(goal,token) if compound(goal) else plan(goal,token))
+                    task = direct_launch(goal) or request(goal)
+                    if evidence:
+                        # Keep only the source and result needed for a later recheck.
+                        draft_source=replace(evidence,pages=(),expires=0)
+                    else:
+                        draft_source=None
+                    result = (parse_draft(goal,last_note,draft_source) or parse_note(task,previous)
+                              or parse_site(goal) or (propose(goal,token) if compound(goal) else plan(task,token)))
                     if evidence and isinstance(result,Note) and result.body==evidence.body:
-                        result=documents.copy_of(result,evidence)
+                        result=documents.copy_of(result,draft_source)
             except Exception as exc:
                 result = str(exc)
             self.events.put((token,result))
@@ -361,6 +414,8 @@ class Launcher:
         self.worker.start()
 
     def poll(self):
+        if self.evidence and self.evidence.pages and time.monotonic()>=self.evidence.expires:
+            self.drop_pages()
         if self.talk_end and (time.monotonic()>=self.talk_end or not self.root.winfo_viewable()):
             self.stop()
         while not self.events.empty():
@@ -403,7 +458,11 @@ class Launcher:
                             self.status.set("Check the transcript before planning.")
                     else:
                         self.status.set("No speech recognized.")
-                elif isinstance(result,(documents.Source,Draft,Note,ReadNote,SiteRequest)):
+                elif isinstance(result,documents.Pick):
+                    self.request_selection(result,token)
+                elif isinstance(result,(documents.Source,Draft,Excerpt,Note,ReadNote,SiteRequest)):
+                    if not isinstance(result,documents.Source):
+                        self.drop_pages()
                     self.entry.configure(state="normal")
                     self.note_deadline = time.monotonic()+90
                     if isinstance(result,Note):
@@ -430,6 +489,14 @@ class Launcher:
                     self.status.set(result)
         self.timer = self.root.after(60,self.poll)
 
+    def request_selection(self,choice,token):
+        if self.cancel is not token or token.is_set():
+            return
+        if self.worker.is_alive():
+            self.root.after(30,self.request_selection,choice,token)
+        else:
+            self.pick_file(choice=choice)
+
     def queue_spoken(self,text):
         try:
             resolved = self.dialogue.resolve(text)
@@ -444,6 +511,7 @@ class Launcher:
         except AssistantError:
             # Spoken text outside automatic scope becomes a reviewed plan,
             # never an automatic grant. Resolve follow-ups before planning.
+            resolved=spoken_draft(resolved) or resolved
             self.goal.set(resolved)
             self.cancel = token = threading.Event()
             def review_when_ready():
@@ -473,7 +541,7 @@ class Launcher:
 
     def start_run(self):
         proposal = self.pending
-        if isinstance(proposal,(documents.Source,Draft,Note,ReadNote)) and time.monotonic()>=self.note_deadline:
+        if isinstance(proposal,(documents.Source,Draft,Excerpt,Note,ReadNote)) and time.monotonic()>=self.note_deadline:
             self.reset_task()
             self.status.set("Note review expired. Plan again.")
             return
@@ -481,6 +549,8 @@ class Launcher:
             if self.cancel.is_set():
                 return
             token=self.cancel
+            previous=self.evidence
+            self.evidence=None
             self.pending=None
             self.run_button.pack_forget()
             self.entry.configure(state="disabled")
@@ -489,9 +559,10 @@ class Launcher:
                 def report(msg):
                     self.events.put((token,{"message":msg}))
                 try:
-                    evidence=documents.read(proposal,token,report)
+                    evidence=documents.read(proposal,token,report,previous=previous)
                     if proposal.output:
                         from new_note import prepare
+                        evidence=replace(evidence,pages=(),expires=0)
                         result=documents.copy_of(prepare(proposal.output,evidence.body),evidence)
                     else:
                         result={"message":evidence.body,"evidence":evidence,"final":True}
@@ -503,8 +574,8 @@ class Launcher:
             self.worker=threading.Thread(target=extract,daemon=True)
             self.worker.start()
             return
-        if isinstance(proposal,Draft):
-            if self.cancel.is_set() or proposal.source is not self.last_note:
+        if isinstance(proposal,(Draft,Excerpt)):
+            if self.cancel.is_set() or (isinstance(proposal,Draft) and proposal.source is not self.last_note):
                 self.stop()
                 return
             token=self.cancel
@@ -524,7 +595,10 @@ class Launcher:
                     msg=str(exc)+" Inspect any partial draft. Original unchanged."
                 except Exception:
                     msg="Draft unconfirmed. Check Notepad before retrying. Original unchanged."
-                self.events.put((token,{"message":msg,"final":True}))
+                event={"message":msg,"final":True}
+                if isinstance(proposal,Excerpt) and msg.startswith("Verified Notepad draft:"):
+                    event["evidence"]=proposal.evidence
+                self.events.put((token,event))
             self.worker=threading.Thread(target=draft_work,daemon=True)
             self.worker.start()
             return
@@ -554,7 +628,7 @@ class Launcher:
             return
         if isinstance(proposal,(SiteRequest,ReadNote)):
             combined = isinstance(proposal,ReadNote)
-            expected = parse_note(self.dialogue.goal) if combined else parse_site(self.dialogue.goal)
+            expected = parse_note(request(self.dialogue.goal)) if combined else parse_site(self.dialogue.goal)
             if self.cancel.is_set() or expected!=proposal:
                 self.stop()
                 return
@@ -669,6 +743,7 @@ class Launcher:
         self.stop()
         self.root.after_cancel(self.timer)
         self.root.unbind("<Escape>")
+        self.root.unbind("<Control-o>")
         self.panel.destroy()
         self.root.resizable(True,True)
         self.ui = review(self.root,proposal)

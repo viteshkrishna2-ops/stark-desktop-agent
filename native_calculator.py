@@ -40,10 +40,14 @@ def diagnostic(raw):
 
 
 class NativeCalculator:
+    # CalcUI.Read checks the whole state stamp inside the same process as Invoke.
+    checks_stamp_on_invoke = True
+
     def __init__(self,target,stop):
         if target.title!="calculator" or min(target.pid,target.handle)<=0:
             raise AssistantError("Expected a pinned Calculator window.")
         self.target,self.stop = target,stop
+        self.last=None
 
     def call(self,*args):
         target = self.target
@@ -65,17 +69,20 @@ class NativeCalculator:
             return proc.stdout.read(512).decode("ascii").strip()
 
     def observe(self,target):
+        self.last=None
         if target!=self.target:
             raise AssistantError("Wrong Calculator target.")
         raw = self.call()
         if not re.fullmatch(r"[0-9.-]{3,200}\|-?\d{1,6}\|[0-9+*=-]{0,8}\|(start|entry|operator|result)",raw):
             raise AssistantError("Unrecognized Calculator observation.")
         generation,display,expression,phase = raw.split("|")
-        return State(target,generation,tuple(sorted(ALLOWED)),display,expression,phase,True,True,False)
+        self.last=State(target,generation,tuple(sorted(ALLOWED)),display,expression,phase,True,True,False)
+        return self.last
 
     def invoke(self,expected,control,stop):
+        last,self.last=self.last,None
         if (stop is not self.stop or stop.is_set() or control not in ALLOWED
-                or self.observe(expected.target)!=expected):
+                or last is None or last!=expected):
             raise AssistantError("Stale or unauthorized Calculator control.")
         stamp = "|".join((expected.generation,expected.display,expected.expression,expected.phase))
         if self.call(control,stamp)!="sent":

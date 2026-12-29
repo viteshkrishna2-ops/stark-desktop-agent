@@ -34,6 +34,52 @@ minimized. The review panel shows which shortcuts Windows accepted.
   phrase. **Dictate** only fills the task field for editing. No background
   listening is enabled. Use Stop or its keyboard shortcut after recording.
 
+## Choose a document and work with its contents
+
+Press **Ctrl+O** while the Stark task field is active, or use **Speak and run**
+and say **Could you find the deadline in the selected file?** Choose one
+local TXT, MD, DOCX or PDF in the Windows dialog. Cancel to abandon the
+selection. Stark checks metadata and shows the full path before reading
+the document. Check the path and operation, then choose **Run reviewed task**.
+This also works with **Read this file**, **Summarize the file I choose** and
+**Read this PDF using OCR**. No folder scan or spoken path is needed.
+
+After a verified read, try **What about the venue?** or **Find budget in it**.
+These search for literal text in the same file. **This file** or **the selected
+file** requests a fresh selection. Read the exact search term in the review.
+Each follow-up requires approval. Try one of the following after a result.
+
+- **Save that as meeting notes** creates a reviewed UTF-8 file in Stark Notes.
+- **Put that in Notepad** opens a new unsaved copy of the cited result and
+  verifies it in the editor. Use **Save that as meeting notes** to save the
+  verified excerpt. Subsequent hand edits in Notepad are outside that result.
+  The native draft verifier supports short ASCII text only.
+
+Stark rechecks the source before copying or saving. The original stays
+unchanged. Only the filename and cited text go into the new note. The
+picker accepts ordinary local filenames, including spaces and parentheses,
+on a fixed drive. Network paths, links, reparse points, online-only files,
+unsupported or sensitive names and paths over 259 characters are refused.
+The format and size limits below also apply to picked files.
+
+PDF follow-ups can reuse the last extraction in memory for up to 90 seconds
+after rechecking file identity, bytes and OCR mode. Stop clears the page
+cache. No text index, document history or new background service is created.
+
+## Natural spoken commands
+
+Try **Could you subtract five from twenty?**, **What is twenty-three times
+four?**, **Multiply twelve by seven** or **Add twenty and sixteen**. The
+same strict parser handles typed and spoken arithmetic. It accepts two
+positive integers from 1 to 999 with addition, subtraction or multiplication.
+After voice consent, supported calculations and simple launches still
+use the existing countdown. Check the interpreted expression before it runs.
+
+Try **Open Notepad and type Workshop starts Friday** with Speak and run.
+Stark turns a short dictated line into a quoted draft for manual review.
+Check the exact words and punctuation before approving. Type quotes yourself
+when using the task field. File access, copying and typing require review.
+
 ## Find text on a public website
 
 Use **Speak and run** or type a request and press Enter. For example, try
@@ -564,7 +610,7 @@ the hidden launcher. A foreground Notepad run is still needed on each target bui
 
 ## Read one file in Stark Notes
 
-Use an exact filename, including case, in the **Stark Notes** folder beside
+For a command with a filename, use its exact name and case in the **Stark Notes** folder beside
 the launcher. Supported files include UTF-8 .txt or .md up to 32 KiB, simple .docx up to 2 MiB and text-layer .pdf up to 4 MiB.
 Stark checks metadata for the named file while planning. Review the full path
 before running. No folder search or reading other files is needed.
@@ -581,8 +627,12 @@ before running. No folder search or reading other files is needed.
 Read previews three nonblank lines. Find returns up to three literal line
 matches, ignoring case. Summaries select up to three original lines with
 line numbers, so details can be omitted. Check the exact excerpts. Summaries
-are limited to 60 nonblank lines and 4500 characters. For more than three
-lines, start local Ollama. The local model can propose line numbers only.
+are limited to 60 nonblank lines and 4500 characters. Up to three lines
+are returned directly. If at least three distinct facts have explicit labels
+such as Deadline, Decision, Venue or Budget, Stark can select three locally
+and marks the result **labeled facts**. Other longer inputs require local
+Ollama. The local model can propose line numbers only. Longer matching lines
+include character ranges around the match.
 If needed, Stark reserves one slot for an explicit deadline or decision.
 
 Use short, non-sensitive source lines. Results must fit the 650-character
@@ -610,7 +660,7 @@ and some complex templates are rejected.
 
 ### Text-layer PDF files
 
-Put a single named file in **Stark Notes**. Try **Find deadline in Brief.pdf**,
+Choose a PDF with **Ctrl+O** or put a named file in **Stark Notes**. Try **Find deadline in Brief.pdf**,
 **Now find venue in it** or **Summarize Brief.pdf then save as summary.txt**.
 Check the reviewed source, excerpts and destination. For a fresh checkout install
 the pinned requirements in Stark's Python environment. PDF support uses pypdf 7.4.2.

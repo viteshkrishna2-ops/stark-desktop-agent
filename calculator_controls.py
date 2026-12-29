@@ -1,7 +1,7 @@
 """Bounded semantic-control prototype. Requires an explicitly supplied verified adapter."""
 from dataclasses import dataclass
 from operator import add, sub, mul
-import re
+from command_language import arithmetic
 import time
 from typing import Protocol
 
@@ -34,23 +34,7 @@ class ControlAdapter(Protocol):
 
 
 OPS = {"+":("plusButton",add),"-":("minusButton",sub),"*":("multiplyButton",mul)}
-WORDS = {"plus":"+","minus":"-","times":"*","into":"*","multiplied by":"*"}
 ALLOWED = frozenset([f"num{i}Button" for i in range(10)]+[v[0] for v in OPS.values()]+["equalButton"])
-
-
-def arithmetic(goal):
-    # Local speech can emit words in one turn and digits in the next.
-    numbers = "one two three four five six seven eight nine".split()
-    goal = " ".join(str(numbers.index(token)+1) if token in numbers else token
-                    for token in goal.lower().strip().rstrip("?.!").split())
-    match = re.fullmatch(
-        r"(?:please )?(?:(?:open|launch|start) calculator (?:and|then) )?(?:calculate|compute|what is|calculator,?|use calculator (?:to compute|to calculate)) "
-        r"([1-9][0-9]{0,2}) *(plus|minus|times|into|multiplied by|[+*-]) *([1-9][0-9]{0,2})"
-        r"(?: in calculator)?[?.]?", " ".join(goal.lower().split()))
-    if not match:
-        return None
-    left,op,right = match.groups()
-    return left,WORDS.get(op,op),right
 
 
 class Calculation:
@@ -104,8 +88,10 @@ class Calculation:
         steps = tuple(self.steps())
         if any(button not in before.controls for button,_,_ in steps):
             raise AssistantError("A required control is missing.")
+        atomic=getattr(self.adapter,"checks_stamp_on_invoke",False) is True
         for index,(button,display,expression) in enumerate(steps):
-            if self.observe()!=before:
+            self.guard()
+            if not atomic and self.observe()!=before:
                 raise AssistantError("Window changed since review.")
             if button in {item[0] for item in OPS.values()}:
                 # Only local, normalized state goes to the selector. Never send UI labels or titles.
@@ -115,7 +101,11 @@ class Calculation:
                 if selected!=choices[0]:
                     raise AssistantError("Operation outside reviewed scope.")
             progress(index,len(steps),button)
-            if self.observe()!=before:
+            self.guard()
+            # Native UIA re-reads and matches the exact generation, runtime ID,
+            # display, expression and phase before invoking. Other adapters
+            # keep the separate preflight reads. Always verify the outcome.
+            if not atomic and self.observe()!=before:
                 raise AssistantError("Target changed before invocation.")
             self.adapter.invoke(before,button,self.stop)
             end = time.monotonic()+1.5

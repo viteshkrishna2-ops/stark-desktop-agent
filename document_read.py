@@ -2,17 +2,20 @@
 from contextlib import ExitStack, nullcontext
 import ctypes as c
 from ctypes import wintypes as w
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
 import re
+import time
+from runtime import check_model
 import new_note
 import word_reader
 import pdf_reader
-from web_plan import AssistantError, SENSITIVE, INJECTION, MODEL
+from command_language import request
+from web_plan import AssistantError, SENSITIVE, INJECTION, MODEL, ENDPOINT
 
 NAME = r'[a-zA-Z0-9][a-zA-Z0-9 _-]{0,47}\.(?:txt|md|docx|pdf)'
 MAX_BYTES = 32768
@@ -26,10 +29,11 @@ class Source:
     output: str
     preview: bool=False
     ocr: bool=False
+    picked: bool=False
 
     def review(self):
         mode = ("Find exact text locally: "+self.phrase if self.phrase else
-                "Select up to three verbatim lines using local Ollama.")
+                "Select up to three verbatim lines locally. Use local Ollama if labels are insufficient.")
         if self.preview:
             mode="Show the first three nonblank lines locally."
         if self.path.suffix.lower()==".pdf":
@@ -45,12 +49,29 @@ def guard(stop):
         raise AssistantError("Stopped. No document result.")
 
 
-def inspect(path,stop,proof=None,hold=None):
+def check_path(path,picked):
+    if os.name!="nt" or not path.is_absolute() or not re.fullmatch(r"[A-Za-z]:",path.drive):
+        raise AssistantError("Choose one file on a local fixed drive.")
+    if not picked:
+        if path.parent!=new_note.ROOT or not re.fullmatch(NAME,path.name,re.I|re.ASCII):
+            raise AssistantError("Use an exact name in Stark Notes or choose a file with Ctrl+O.")
+        new_note.destination(path.stem+".txt")
+        return
+    # No path resolution or stat before the component-by-component handle checks.
+    if (len(str(path))>259 or not str(path).isprintable() or
+            path.suffix.lower() not in (".txt",".md",".docx",".pdf") or
+            any(p.endswith((".", " ")) or re.search(r'[:*?"<>|]',p)
+                or re.fullmatch(r"(?i)(?:conin\$|conout\$|(?:com|lpt)[¹²³])",p.partition(".")[0].rstrip())
+                or new_note.RESERVED.fullmatch(p.partition(".")[0].rstrip())
+                for p in path.parts[1:]) or
+            SENSITIVE.search(path.name) or INJECTION.search(path.name)):
+        raise AssistantError("Choose a non-sensitive local TXT, MD, DOCX or PDF file with a plain name.")
+
+
+def inspect(path,stop,proof=None,hold=None,*,picked=False):
     """Open only the final component after pinning all ancestors. Plan reads metadata only."""
     guard(stop)
-    if os.name!="nt" or path.parent!=new_note.ROOT or not re.fullmatch(NAME,path.name,re.I|re.ASCII):
-        raise AssistantError("Choose one .txt, .md, .docx or .pdf file in Stark Notes.")
-    new_note.destination(path.stem+".txt")
+    check_path(path,picked)
     limit={".docx":word_reader.MAX_PACKAGE,".pdf":pdf_reader.MAX_BYTES}.get(path.suffix.lower(),MAX_BYTES)
     kernel=c.WinDLL("kernel32",use_last_error=True)
     if not re.fullmatch(r"[A-Za-z]:",path.drive) or kernel.GetDriveTypeW(path.anchor)!=3:
@@ -63,7 +84,7 @@ def inspect(path,stop,proof=None,hold=None):
         handle=kernel.CreateFileW(str(path),0x80 if proof is None else 0x80000000,
                                   1,None,3,0x00200000,None)
         if handle==w.HANDLE(-1).value:
-            raise AssistantError("Named file unavailable or busy. Check its name in Stark Notes.")
+            raise AssistantError("File unavailable or busy. Check its exact name or select it again.")
         h=w.HANDLE(handle)
         stack.callback(kernel.CloseHandle,h)
         def identity():
@@ -92,40 +113,90 @@ def inspect(path,stop,proof=None,hold=None):
         return data.raw[:size.value]
 
 
+@dataclass(frozen=True)
+class Pick:
+    """A request for one native selection. Transcript text cannot supply its path."""
+    phrase: str = ""
+    output: str = ""
+    preview: bool = True
+    ocr: bool = False
+
+    def bind(self,path,stop,*,picked=True,prior=None):
+        if self.ocr and path.suffix.lower()!=".pdf":
+            raise AssistantError("OCR requires an image-only PDF.")
+        if self.output and path==new_note.destination(self.output):
+            raise AssistantError("Choose a different output name.")
+        try:
+            proof=inspect(path,stop,picked=picked)
+        except OSError as exc:
+            raise AssistantError("Cannot verify the local folder. Choose a regular local file.") from exc
+        if prior and prior.proof!=proof:
+            raise AssistantError("Source changed. Choose it again.")
+        return Source(path,proof,self.phrase,self.output,self.preview,self.ocr,picked)
+
+
+PICK = (r"(?:(?:this|a|my|the|the selected|my selected|the chosen|the attached) "
+        r"(?:file|document|pdf)|(?:a|the) (?:file|document) I (?:choose|select|pick))")
+
+
 def parse_source(goal,stop,prior=None,last=None):
     if len(goal)>360 or not goal.isprintable():
         return None
-    text=re.sub(r'(?i) dot (txt|md|docx|pdf|text)\b',lambda m:"."+("txt" if m[1].lower()=="text" else m[1].lower()),goal)
-    preview=bool(re.match(r"(?i)^(?:(?:please|now) )?(?:read|show) ",text))
-    m=re.fullmatch(r'(?i)(?:(?:please|now) )?(?:summari[sz]e |read |show |(?:find|extract) "?([a-z0-9][a-z0-9 ,_-]{0,59})"? (?:in|from) )'
-                   rf'(?:the file |stark notes )?({NAME}|it|that file|my last note)( using OCR)?'
-                   r'(?:(?: and| then) save(?: it| that| the result)? as (.+?))?[!?]?',text,re.ASCII)
+    text=re.sub(r'(?i) dot (txt|md|docx|pdf|text)\b',lambda m:"."+("txt" if m[1].lower()=="text" else m[1].lower()),request(goal))
+    text=re.sub(r"(?i)(?:,? please)?[.!?]?$","",text)
+    if prior:
+        follow=re.fullmatch(r"(?i)(?:what about|how about|find|look for|search for) (?:the )?([a-z0-9 _-]{1,60})",text)
+        if follow and not re.search(r"(?i)\b(in|from|on|and|then|or|except|not|instead|without|there|it)\b",follow[1]):
+            text="find "+follow[1]+" in it"
+    preview=bool(re.match(r"(?i)^(?:read|show|preview|open|choose|select|pick) ",text))
+    m=re.fullmatch(r'(?i)(?:(?:summari[sz]e|(?:give|show) me a summary of|read|show|preview|open|choose|select|pick) |'
+                   r'(?:find|extract|look for|search for|show me|what is|when is|where is|what[’\x27]s) (?:the )?("?[a-z0-9][a-z0-9 ,_-]{0,59}"?) (?:in|from) )'
+                   rf'({PICK}|(?:the file |stark notes )?{NAME}|it|that file|that document|my last note)( (?:using|with) (?:OCR|O C R))?'
+                   r'(?:,? (?:and then|and|then) save(?: it| that| the result| the summary| the match)? as (.+?))?',text,re.ASCII)
     if not m:
         return None
     phrase,name,scan,output=m.groups()
-    if name.lower() in ("it","that file"):
+    if phrase and phrase.count('"')==1:
+        raise AssistantError("Close the quotation marks around the search phrase.")
+    phrase=(phrase or "").strip('"')
+    if re.search(r"(?i)\b(?:then|instead|except|without|never|unless|not|cancel|stop)\b",phrase):
+        raise AssistantError("Use one positive search phrase.")
+    if preview and text.lower().startswith(("choose ","pick ","select ","open ")) and not re.fullmatch(PICK,name,re.I):
+        return None
+    if phrase or text.lower().startswith("show me a summary of "):
+        preview=False
+    if output and "." not in output:
+        output+=".txt"
+    if SENSITIVE.search(name+" "+phrase+" "+(output or "")) or INJECTION.search(goal):
+        raise AssistantError("Use a non-sensitive file and phrase.")
+    if output:
+        new_note.destination(output)
+    choice=Pick(phrase,output or "",preview,bool(scan))
+    if re.fullmatch(PICK,name,re.I):
+        return choice
+    if name.lower() in ("it","that file","that document"):
         if not prior:
             return None
-        name=prior.path.name
-        scan=scan or prior.ocr
+        choice=Pick(phrase,output or "",preview,bool(scan or prior.ocr))
+        return choice.bind(prior.path,stop,picked=prior.picked,prior=prior)
     elif name.lower()=="my last note":
         if not last:
             raise AssistantError("Save a Stark note in this session first.")
         name=last.name
-    if SENSITIVE.search(name+" "+(phrase or "")+" "+(output or "")) or INJECTION.search(goal):
-        raise AssistantError("Use a non-sensitive file and phrase.")
-    if output:
-        new_note.destination(output)
-        if output.casefold()==name.casefold():
-            raise AssistantError("Choose a different output name.")
-    if scan and not name.lower().endswith(".pdf"):
-        raise AssistantError("OCR requires an image-only PDF.")
-    path=new_note.ROOT/name
-    try:
-        proof=inspect(path,stop)
-    except OSError as exc:
-        raise AssistantError("Check the exact name and local Stark Notes folder.") from exc
-    return Source(path,proof,phrase or "",output or "",preview,bool(scan))
+    else:
+        name=re.sub(r"(?i)^(?:the file |stark notes )","",name)
+    return choice.bind(new_note.ROOT/name,stop,picked=False)
+
+
+def labeled_facts(rows):
+    """Only bypass the model for three distinct, explicitly labeled facts."""
+    labels=("deadline","due date","decision","action item","next step","owner","venue","location","budget")
+    found={}
+    for number,line in rows.items():
+        match=re.match(r"^\s*(?:[-*] )?("+"|".join(labels)+r")\s*(?::| is | - )\s*\S",line,re.I)
+        if match:
+            found.setdefault(match[1].lower(),number)
+    return [found[key] for key in labels if key in found][:3]
 
 
 def select(rows):
@@ -136,6 +207,8 @@ def select(rows):
                          {"role":"user","content":json.dumps(rows)}]}
     conn=http.client.HTTPConnection("127.0.0.1",11434,timeout=35)
     try:
+        # Never pass selected document content to a model configured for a remote host.
+        check_model(ENDPOINT,MODEL)
         conn.request("POST","/api/chat",json.dumps(payload),{"Content-Type":"application/json"})
         response=conn.getresponse()
         if response.status!=200:
@@ -156,9 +229,11 @@ class Evidence:
     source: Source
     digest: bytes
     body: str
+    pages: tuple = field(default=(),repr=False)
+    expires: float = 0
 
     def verify(self,stop,hold=None):
-        data=inspect(self.source.path,stop,self.source.proof,hold)
+        data=inspect(self.source.path,stop,self.source.proof,hold,picked=self.source.picked)
         if hashlib.sha256(data).digest()!=self.digest:
             raise AssistantError("Source changed. Plan again.")
 
@@ -177,16 +252,27 @@ def copy_of(note,evidence):
     return Copy(note.name,note.body,note.path,evidence)
 
 
-def read(job,stop,progress,selector=select):
+def read(job,stop,progress,selector=None,*,previous=None):
     progress("Reading "+job.path.name)
-    data=inspect(job.path,stop,job.proof)
+    data=inspect(job.path,stop,job.proof,picked=job.picked)
+    digest=hashlib.sha256(data).digest()
+    pages=()
+    expires=0
     word=job.path.suffix.lower()==".docx"
     pdf=job.path.suffix.lower()==".pdf"
     refs={}
     missing=0
     if pdf:
-        progress("Checking PDF before local Windows OCR" if job.ocr else "Reading the PDF text layer in a separate local process")
-        pages=pdf_reader.extract(data,lambda:guard(stop),ocr=job.ocr)
+        if (previous and previous.pages and previous.expires>time.monotonic()
+                and previous.source.path==job.path and previous.source.proof==job.proof
+                and previous.source.ocr==job.ocr and previous.digest==digest):
+            progress("Source rechecked. Searching the last local PDF extraction.")
+            pages=previous.pages
+            expires=previous.expires
+        else:
+            progress("Checking PDF before local Windows OCR" if job.ocr else "Reading the PDF text layer in a separate local process")
+            pages=tuple(pdf_reader.extract(data,lambda:guard(stop),ocr=job.ocr))
+            expires=time.monotonic()+90
         lines=[]
         for page,content in enumerate(pages,1):
             if not content.strip():
@@ -239,9 +325,16 @@ def read(job,stop,progress,selector=select):
             if not candidates:
                 raise AssistantError("Paragraphs too long for a short summary. Try Find.")
             label=f"Sampled {len(candidates)} of {len(rows)} "+("paragraphs" if word else "lines")
-        progress("Local Ollama is selecting source lines" if len(candidates)>3 else "Checking source lines")
-        guard(stop)
-        chosen=selector(candidates.copy()) if len(candidates)>3 else list(candidates)
+        chosen=list(candidates)
+        if len(candidates)>3:
+            facts=labeled_facts(candidates) if selector is None else []
+            if len(facts)==3:
+                label+=" | labeled facts"
+                chosen=facts
+            else:
+                progress("Local Ollama is selecting source lines")
+                guard(stop)
+                chosen=(selector or select)(candidates.copy())
     guard(stop)
     if (not isinstance(chosen,list) or not 1<=len(chosen)<=3 or
             any(type(i)!=int or i not in candidates for i in chosen) or len(set(chosen))!=len(chosen)):
@@ -253,7 +346,7 @@ def read(job,stop,progress,selector=select):
     def excerpt(i):
         value=rows[i]
         ref=refs[i] if pdf else ("P" if word else "L")+str(i)
-        if (word or pdf) and len(value)>170:
+        if len(value)>170:
             match=re.search(re.escape(job.phrase),value,re.I) if job.phrase else None
             if job.phrase and not match:
                 raise AssistantError("Cannot verify exact match position.")
@@ -267,7 +360,7 @@ def read(job,stop,progress,selector=select):
     body="Source "+job.path.name+" | "+label+"\n"+"\n".join(excerpt(i) for i in sorted(chosen))
     if len(body)>650:
         raise AssistantError("Selected lines exceed the note limit. Try a narrower match.")
-    evidence=Evidence(job,hashlib.sha256(data).digest(),body)
+    evidence=Evidence(job,digest,body,pages,expires)
     evidence.verify(stop)
     return evidence
 

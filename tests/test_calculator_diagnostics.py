@@ -1,6 +1,38 @@
 from unittest import TestCase
 from native_calculator import diagnostic
 class Diagnostics(TestCase):
+    def test_one_shot_stamp(self):
+        from threading import Event
+        from unittest.mock import Mock,call
+        from native_calculator import NativeCalculator
+        from navigation import Target,AssistantError
+        token=Event()
+        target=Target("calculator",14,19,"fixture")
+        adapter=NativeCalculator(target,token)
+        stamp="100-101-42.8|0||start"
+        adapter.call=Mock(side_effect=[stamp,"sent"])
+        before=adapter.observe(target)
+        adapter.invoke(before,"num2Button",token)
+        with self.assertRaises(AssistantError):
+            adapter.invoke(before,"num2Button",token)
+        self.assertEqual(adapter.call.call_args_list,[call(),call("num2Button",stamp)])
+
+    def test_atomic_invocation_failure_is_final(self):
+        from threading import Event
+        from unittest.mock import Mock
+        from native_calculator import NativeCalculator
+        from calculator_controls import Calculation
+        from navigation import Target,AssistantError
+        token=Event()
+        target=Target("calculator",14,19,"fixture")
+        adapter=NativeCalculator(target,token)
+        adapter.call=Mock(side_effect=["100-101-42.8|0||start",AssistantError("Stale")])
+        job=Calculation("Calculate two plus five",target,adapter,token)
+        with self.assertRaisesRegex(AssistantError,"Stale"):
+            job.run(True,Mock())
+        self.assertEqual(adapter.call.call_count,2)
+        self.assertIsNone(adapter.last)
+
     def test_stages(self):
         self.assertIn("Standard mode",diagnostic("STARK_CALC:mode"))
         self.assertIn("expression format",diagnostic("STARK_CALC:expression-format"))
