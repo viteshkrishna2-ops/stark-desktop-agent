@@ -451,7 +451,8 @@ class Launcher:
             self.evidence=None
             self.dialogue.set_goal(goal)
             self.review_research(study)
-            if follow and follow.mode!="open" and not follow.heard and time.monotonic()<follow.saved.until:
+            if (isinstance(follow,research.Followup) and follow.mode!="open" and
+                    not follow.heard and time.monotonic()<follow.saved.until):
                 self.start_run()
             return
         last_note = self.last_note
@@ -639,7 +640,10 @@ class Launcher:
         self.entry.configure(state="normal")
         self.status.set(job.review())
         label="Approve public research"
-        if isinstance(job,research.Draft):
+        if isinstance(job,research.Request) and job.others:
+            self.status.set("Check each public site, topic and output path before approving.")
+            self.show_report(job.review())
+        elif isinstance(job,research.Draft):
             self.show_report(job.note.body)
             label="Recheck, save and open" if job.job.show else "Recheck and save"
         elif isinstance(job,research.Followup):
@@ -651,7 +655,9 @@ class Launcher:
 
     def run_research(self,job):
         token=self.cancel
+        scope=job.job if isinstance(job,research.Draft) else job
         if (token.is_set() or self.goal.get().strip()!=self.dialogue.goal.strip()
+                or (isinstance(scope,research.Request) and scope.original and scope.original is not self.report)
                 or (isinstance(job,research.Followup) and job.saved is not self.report)):
             self.stop()
             return

@@ -1,14 +1,16 @@
-"""Scoped public reading to a new, verified text document. No model-authored facts."""
+"""Scoped public reading to new, verified text or Word reports. No model-authored facts."""
 from contextlib import ExitStack
 import ctypes as c
 from ctypes import wintypes as w
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 import subprocess
 import time
 
+import comparison
 import document_read as documents
 import new_note
+import word_report
 from browser_agent import Agent, MANUAL, PRIVATE, clean, local_choice
 from browser_live import Edge
 from command_language import request
@@ -55,8 +57,21 @@ class Request:
     topics: tuple
     name: str
     show: bool=False
+    others: tuple=()
+    original: "Saved | None"=None
+
+    @property
+    def urls(self):
+        return (self.url,)+self.others
 
     def review(self):
+        if self.others:
+            revision=("Recheck the original "+str(self.original.draft.note.path)+" and create a separate copy.\n"
+                      if self.original else "")
+            return (revision+"Compare "+", ".join(self.topics)+" in separate isolated Edge sessions\n"+
+                    "\n".join(self.urls)+"\nUp to three exact topic links per host. No forms or shared tabs. "
+                    "Local Ollama may select short excerpts. Review before saving a new Word report at "+
+                    str(new_note.word_destination(self.name)))
         return ("Research in isolated Edge on "+self.url+
                 ("\nFollow the observed document link “"+self.link+"”." if self.link else "")+
                 "\nRead up to three exact topic links on this host. No forms or shared tabs."
@@ -66,8 +81,27 @@ class Request:
                 str(new_note.destination(self.name))+(" and opening in Notepad." if self.show else "."))
 
 
+def word_request(urls,fields,name,original=None):
+    name=re.sub(r"(?i)(?: dot doc ?x|\.docx)$","",name.strip())
+    if not safe(name) or UNSAFE.search(name) or re.search(r"(?i)\b(?:then|open|and save)\b",name):
+        raise AssistantError("Choose a simple new Word filename.")
+    path=new_note.word_destination(name+".docx")
+    if original and path==original.draft.note.path:
+        raise AssistantError("Use a different name for the revision. The original stays unchanged.")
+    validate_topics(fields)
+    return Request(urls[0],"",fields,path.name,others=urls[1:],original=original)
+
+
 def parse(goal):
     text=request(goal).rstrip(".?!")
+    if len(text)<=900:
+        multi=comparison.parse(SOURCE_WORDS.sub("",text))
+        if multi:
+            if (not text.isprintable() or UNSAFE.search(text) or PRIVATE.search(text)
+                    or INJECTION.search(text)):
+                raise AssistantError(comparison.HELP)
+            urls,topics,name=multi
+            return word_request(urls,parse_topics(topics),name)
     if not re.search(r"(?i)\b(?:save|write|put|create|make|store|keep|record|collect)\b",text):
         return None
     site=SITE.search(text)
@@ -112,19 +146,27 @@ def parse(goal):
             raise AssistantError("Say what to research and finish with “save as” and a new name.")
         name=filename(front[1])
         topics=front[2]
+    fields=parse_topics(topics)
+    validate_topics(fields)
+    return Request(url,link,fields,name,bool(opening))
+
+
+def parse_topics(topics):
     topics=re.sub(r"(?i)^(?:and |then |to |for )?(?:(?:look up|research|gather|find out|find|get|compare|"
                   r"investigate|summari[sz]e|explain|define|collect|tell me about|check|read) )?"
                   r"(?:(?:the )?(?:definitions?|facts|details|information|meanings?) (?:of|on|for|about) )?", "",topics)
     topics=re.sub(r"(?i)^(?:about |what (?:is|are) |what (?:do|does) )","",topics)
     topics=re.sub(r"(?i) (?:mean|are|is)$","",topics)
-    fields=tuple(re.sub(r"(?i)^(?:what is |what (?=an? )|define )?(?:the |an? )?","",part.strip()).strip(' "?')
+    return tuple(re.sub(r"(?i)^(?:what is |what (?=an? )|define )?(?:the |an? )?","",part.strip()).strip(' "?')
                  for part in re.split(r",\s*(?:and )?|\s+(?:and|versus|vs\.?)\s+",topics,flags=re.I))
+
+
+def validate_topics(fields):
     if (not 1<=len(fields)<=3 or len({clean(f) for f in fields})!=len(fields)
             or any(not re.fullmatch(r"[A-Za-z0-9][a-zA-Z0-9 _'().-]{0,72}",f)
                    or not safe(f) or MANUAL.search(f) or re.search(r"(?i)\b(?:then|open|save|write|click|search)\b",f)
                    for f in fields)):
         raise AssistantError("Name one to three distinct public topics separated by “and”.")
-    return Request(url,link,fields,name,bool(opening))
 
 
 @dataclass(frozen=True)
@@ -149,9 +191,19 @@ class Draft:
     folder: tuple
     landing: str
     launcher: tuple=()
+    other_landings: tuple=()
 
     @property
     def note(self):
+        if self.job.others:
+            if (not 2<=len(self.job.urls)<=3 or self.job.link or self.job.show
+                    or self.job.urls!=(self.landing,)+self.other_landings
+                    or any(not safe(f.text) or not 1<=len(f.text)<=260 for f in self.facts)):
+                raise AssistantError("Unverified comparison. Check the sites and excerpts.")
+            report=word_report.layout(self.job.name,self.job.topics,self.job.urls,self.facts)
+            if str(report.path.parent)!=self.folder[0] or not safe(report.body.replace("\n"," ")):
+                raise AssistantError("Check the report folder and use only non-sensitive sources.")
+            return report
         if tuple(f.topic for f in self.facts)!=self.job.topics or not 1<=len(self.facts)<=3:
             raise AssistantError("Each topic needs its own source.")
         urls=[]
@@ -173,6 +225,10 @@ class Draft:
         return new_note.Note(name,body,path)
 
     def review(self):
+        if self.job.others:
+            return ("Review all excerpts, differences and source references below. Check that each excerpt "
+                    "answers the question. Recheck every source and save a new Word document at "+
+                    str(self.note.path)+". Allow local questions for five minutes. Revisions require review.")
         return ("Recheck the same sources, then create once at "+str(self.note.path)+
                 (". Open and verify in Notepad." if self.job.show else ".")+
                 " Allow local questions about this exact saved file for five minutes.")
@@ -186,7 +242,10 @@ class Saved:
 
     def check(self,stop,hold=None):
         note=self.draft.note
-        if documents.inspect(note.path,stop,self.proof,hold)!=note.body.encode("utf8"):
+        data=documents.inspect(note.path,stop,self.proof,hold)
+        if self.draft.job.others:
+            note.verify(data,lambda:documents.guard(stop))
+        elif data!=note.body.encode("utf8"):
             raise AssistantError("Saved report changed. Choose it again before using it.")
         return note
 
@@ -222,8 +281,19 @@ def followup(goal,saved):
     if not saved:
         return None
     text=request(goal).rstrip(".?!")
+    word=bool(saved.draft.job.others)
+    if word and len(text)<=520:
+        revision=comparison.revision(text,saved.draft.job.topics)
+        if revision:
+            if not text.isprintable() or any(rx.search(text) for rx in (UNSAFE,PRIVATE,INJECTION)):
+                raise AssistantError("Revise one topic and give the copy a new name.")
+            return word_request(saved.draft.job.urls,*revision,original=saved)
+        if re.fullmatch(r"(?i)(?:do (?:they|the sources) agree|(?:show|list) (?:the )?(?:differences|conflicts)|where do they differ)",text):
+            return Followup(saved,"all")
     ref=rf"(?:it|that|this|(?:that |the |my |the last |my last )?{DOCUMENT})"
     if re.fullmatch(rf"(?i)(?:open|show|display) {ref}(?: in note ?pad)?",text):
+        if word:
+            raise AssistantError("Word reports are saved locally. Ask where it was saved or say “Read the report”.")
         return Followup(saved,"open",launcher=Desktop().resolve("notepad"))
     if re.fullmatch(rf"(?i)(?:where (?:did you (?:save|put|store) {ref}|is {ref}(?: saved)?)|show (?:me )?the (?:file )?path)",text):
         return Followup(saved,"path")
@@ -260,6 +330,10 @@ def answer(job,stop):
     matches=[f for f in saved.draft.facts if clean(f.topic)==key]
     if not matches and keywords(key):
         matches=[f for f in saved.draft.facts if " "+key+" " in " "+clean(f.topic)+" "]
+    if (saved.draft.job.others and len(matches)==len(saved.draft.job.urls)
+            and len({f.topic for f in matches})==1):
+        return "\n".join([matches[0].topic,word_report.finding(matches)]+
+                         [f.text+"\n"+f.citation for f in matches])
     if len(matches)==1:
         fact=matches[0]
         return fact.topic+"\n"+fact.text+"\n"+fact.citation
@@ -273,21 +347,26 @@ OBSERVE="""() => {
   const text=e=>visible(e)?e.innerText.replace(/\\s+/g,' ').trim():"";
   const root=document.querySelector('main,[role=main],article') || document.body;
   const rows=[];
-  let heading="";
+  let heading="",section="";
+  const anchor=e=>e && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,90}$/.test(e.id) &&
+    document.getElementById(e.id)===e && document.querySelectorAll('#'+CSS.escape(e.id)).length===1 ? e.id : "";
   for (const e of Array.from(root.querySelectorAll('h1,h2,h3,h4,dt,tr,p,li')).slice(0,2400)) {
     if (!visible(e)) continue;
     const label=node=>text(node).replace(/[¶#]$/,'').trim().slice(0,100);
-    if (/^H[1-4]$/.test(e.tagName)) {heading=label(e);continue;}
+    if (/^H[1-4]$/.test(e.tagName)) {
+      heading=label(e);
+      section=anchor(e)||anchor(e.closest('section'));
+      continue;
+    }
     if(e.tagName==='DT') {
       let next=e.nextElementSibling;
       while(next?.tagName==='DT') next=next.nextElementSibling;
-      const anchor=/^[a-zA-Z][a-zA-Z0-9_.:-]{0,90}$/.test(e.id) && document.getElementById(e.id)===e ? e.id : "";
-      if(next?.tagName==='DD') rows.push([label(e),text(next.querySelector('p')||next).slice(0,650),anchor]);
+      if(next?.tagName==='DD') rows.push([label(e),text(next.querySelector('p')||next).slice(0,650),anchor(e)]);
     } else if(e.tagName==='TR') {
       if(e.cells.length>=2 && e.cells.length<=6)
-        rows.push([label(e.cells[0]),Array.from(e.cells).map(text).join(' | ').slice(0,650)]);
+        rows.push([label(e.cells[0]),Array.from(e.cells).map(text).join(' | ').slice(0,650),anchor(e)||section]);
     } else if(!e.closest('dd,td,th') && !e.querySelector('ul,ol,p,table')) {
-      rows.push([heading,text(e).slice(0,650)]);
+      rows.push([heading,text(e).slice(0,650),anchor(e)||section]);
     }
     if(rows.length>=1200) break;
   }
@@ -368,7 +447,7 @@ def follow(agent,label,destination=None):
     agent.run_routine(step)
 
 
-def collect(job,stop,progress,*,expected=None,transport=None,planner=local_choice):
+def collect(job,stop,progress,*,expected=None,transport=None,planner=local_choice,comparing=False):
     """Rebuild the approved route from fresh links. No clicks, queries or private tabs."""
     factory=transport or Edge
     t=factory(job.url,stop,headless=True)
@@ -393,7 +472,8 @@ def collect(job,stop,progress,*,expected=None,transport=None,planner=local_choic
             matching=[x for x in view["items"] if x["kind"]=="link" and
                       x["label"].casefold()==topic.casefold() and x["href"]!=source]
             labeled=any(clean(h)==clean(topic) for h,_,_ in rows)
-            if (matching and not labeled and not any("#" in x["href"] for x in matching)
+            direct=comparing and any(complete(topic,row) for row in rows)
+            if (matching and not labeled and not direct and not any("#" in x["href"] for x in matching)
                     and (not prior or prior.url!=source)):
                 if t.index!=index:
                     agent.run_routine(agent.revise("Switch to tab "+str(index)))
@@ -408,6 +488,8 @@ def collect(job,stop,progress,*,expected=None,transport=None,planner=local_choic
                     raise AssistantError("Source evidence changed. Nothing saved. Research again.")
                 fact=prior
             else:
+                if comparing:
+                    candidates=tuple(row for row in candidates if complete(topic,row))
                 fact=select(topic,source,candidates,stop,planner)
                 if not fact:
                     raise AssistantError("No supported evidence for "+topic+". Narrow the request or use a more specific public page.")
@@ -418,12 +500,56 @@ def collect(job,stop,progress,*,expected=None,transport=None,planner=local_choic
         t.close()
 
 
+def complete(topic,row):
+    """A passing mention of one word in a compound query is not comparable evidence."""
+    heading,text,_=row
+    return (clean(topic)==clean(heading) or
+            (keywords(topic)<=keywords(text) and len(text.split())>=4 and
+             not re.match(r"^\s*(?:[0-9.]+ |[|])",text)))
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    landing: str
+    facts: tuple
+
+
+def gather(job,stop,progress,expected=None,**options):
+    """One bounded session per reviewed host. Rechecks never ask the model to reselect."""
+    facts=[]
+    landings=[]
+    count=len(job.topics)
+    for i,url in enumerate(job.urls):
+        documents.guard(stop)
+        prior=None
+        if expected:
+            prior=Snapshot(((expected.landing,)+expected.other_landings)[i],
+                           expected.facts[i*count:(i+1)*count])
+        site=replace(job,url=url,others=(),original=None)
+        try:
+            landing,group=collect(site,stop,progress,expected=prior,comparing=bool(job.others),**options)
+        except Exception as exc:
+            documents.guard(stop)
+            if not job.others:
+                raise
+            reason=str(exc) if isinstance(exc,AssistantError) else "Page unavailable. Check its exact address."
+            raise AssistantError("Could not verify "+url+". "+reason) from exc
+        if prior and prior!=Snapshot(landing,group):
+            raise AssistantError("Sources changed. Nothing saved.")
+        landings.append(landing)
+        facts.extend(group)
+    documents.guard(stop)
+    return tuple(landings),tuple(facts)
+
+
 def research(job,stop,progress,**options):
-    landing,facts=collect(job,stop,progress,**options)
+    if job.original:
+        job.original.check(stop)
+    landings,facts=gather(job,stop,progress,**options)
     documents.guard(stop)
     with ExitStack() as hold:
         folder=new_note.folder_identity(hold)
-    draft=Draft(job,facts,folder,landing,Desktop().resolve("notepad") if job.show else ())
+    draft=Draft(job,facts,folder,landings[0],Desktop().resolve("notepad") if job.show else (),landings[1:])
     draft.note
     return draft
 
@@ -434,12 +560,22 @@ def create(draft,stop,progress,**options):
         raise AssistantError("Notepad launcher changed. Review the task again.")
     progress("Rechecking the reviewed public sources before creating the file")
     until=time.monotonic()+90
-    if (collect(draft.job,stop,progress,expected=draft,**options)!=(draft.landing,draft.facts)
-            or time.monotonic()>=until):
-        raise AssistantError("Sources changed. Nothing saved.")
+    gather(draft.job,stop,progress,expected=draft,**options)
+    if time.monotonic()>=until:
+        raise AssistantError("Source check expired. Nothing saved.")
     documents.guard(stop)
     progress("Creating and checking "+note.name)
-    message=new_note._create(note,stop,folder=draft.folder)
+    if draft.job.others:
+        data=note.render()
+        note.verify(data,lambda:documents.guard(stop))
+        with ExitStack() as hold:
+            if draft.job.original:
+                draft.job.original.check(stop,hold)
+            message=new_note._write_once(note.path,data,stop,draft.folder)
+        # Only the most recent report is eligible for follow-ups.
+        draft=replace(draft,job=replace(draft.job,original=None))
+    else:
+        message=new_note._create(note,stop,folder=draft.folder)
     if message!="Saved and verified "+str(note.path):
         raise AssistantError(message)
     try:

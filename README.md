@@ -34,7 +34,59 @@ minimized. The review panel shows which shortcuts Windows accepted.
   phrase. **Dictate** only fills the task field for editing. No background
   listening is enabled. Use Stop or its keyboard shortcut after recording.
 
-## Research a public website and save a sourced report
+## Compare websites in a Word report
+
+Use **Speak and run** or type a request. For example, try one of these.
+
+- “Compare third party modules on Python overview and Python tutorial and save as Python modules.”
+- “Using Python overview and Python tutorial, compare standard library and write a Word report named Libraries.”
+- “Create a Word report called Example domains comparing documentation and service from https://www.iana.org/help/example-domains and https://example.com/”
+
+Choose **Approve public research** after checking the addresses, topics
+and destination. Each of two or three public HTTPS hosts gets its own
+isolated Edge session. No shared tabs or forms are used. The voice names
+**Python overview**, **Python tutorial**, **Python glossary**, **IANA** and
+**example dot com** resolve to specific pages shown before approval.
+Use exact public addresses for other sites. Redirects, queries, private
+addresses and sign-in pages are unsupported.
+
+For each of up to three topics, Stark looks for a matching label or an
+excerpt containing the topic words on every site. It can follow a matching
+same-host topic link and use local Ollama to choose between observed
+passages. Missing evidence stops the comparison. The preview shows
+the excerpts and flags possible disagreements in figures or negative
+wording. Check context, units, dates and source independence yourself.
+Matching text or figures cannot establish the truth of a claim.
+
+**Recheck and save** repeats the visits and checks the exact URLs,
+headings, excerpts and available section anchors. A changed reference
+cancels the save. Stark creates a new .docx in **Stark Notes** with a
+title, topic headings, tables and numbered references. Each number jumps
+to a full URL inside the file. URLs are plain text so Stark can reopen
+the report with its offline reader. Word installation is optional.
+Stark compares the saved bytes and reads back the document text.
+
+Ask “What about third party modules?”, “Do the sources agree?” or
+“Show me the sources” to recheck the saved file locally. The five-minute
+read permission expires on Stop. To change the most recent comparison
+in this launcher session, give the revision a different name.
+
+- “Add standard library and save as Python libraries.”
+- “Keep only standard library and save as Library notes.”
+- “Refresh the report and save as Updated notes.”
+
+You can also **remove** one named topic if at least one remains.
+Every revision requires both approvals, revisits the same sites and
+checks the original before reading the sites and again before writing.
+It never edits the old document. Stop cancels remaining work, though
+an in-progress file operation can finish. Check the file before retrying.
+
+Run **python -B check_comparison.py** on Windows for the launcher and
+dynamic conflict, changed citation, revision and Stop checks. Add
+**--public** to exercise the public sites and local Whisper with
+synthesized speech. The tests supply approvals and use temporary files.
+
+## Research a public website and save a sourced text report
 
 Use **Speak and run** or type a complete request in the main task field.
 Try one of these requests.

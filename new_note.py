@@ -1,4 +1,4 @@
-"""A single reviewed UTF-8 output. No open-existing or overwrite operation."""
+"""Reviewed local outputs. No open-existing or overwrite operation."""
 from contextlib import ExitStack
 import ctypes as c
 from ctypes import wintypes as w
@@ -19,6 +19,15 @@ def destination(name):
             name[-5]==" " or RESERVED.fullmatch(name[:-4])):
         raise AssistantError("Choose a simple new .txt name in Stark Notes. No paths or reserved names.")
     return ROOT / name
+
+
+def word_destination(name):
+    if name.endswith(".docx"):
+        try:
+            return destination(name[:-5]+".txt").with_suffix(".docx")
+        except AssistantError:
+            pass
+    raise AssistantError("Choose a simple new .docx name in Stark Notes. No paths or reserved names.")
 
 
 @dataclass(frozen=True)
@@ -135,8 +144,13 @@ def _create(note,stop,*,folder=None):
     """Shared Windows writer. Callers validate the specific reviewed format first."""
     if os.name!="nt" or destination(note.name)!=note.path:
         raise AssistantError("Invalid local document target.")
+    return _write_once(note.path,note.body.encode("utf-8"),stop,folder)
+
+
+def _write_once(path,data,stop,folder):
+    if os.name!="nt" or path!=(word_destination(path.name) if path.suffix==".docx" else destination(path.name)):
+        raise AssistantError("Invalid local document target.")
     import msvcrt
-    data=note.body.encode("utf-8")
     created=False
     try:
         with ExitStack() as stack:
@@ -153,7 +167,7 @@ def _create(note,stop,*,folder=None):
             kernel=c.WinDLL("kernel32",use_last_error=True)
             kernel.CreateFileW.restype=w.HANDLE
             # CREATE_NEW, exclusive access, no following final reparse points.
-            handle=kernel.CreateFileW(str(note.path),0xc0000000,0,None,1,0x00200080,None)
+            handle=kernel.CreateFileW(str(path),0xc0000000,0,None,1,0x00200080,None)
             if handle==w.HANDLE(-1).value:
                 if c.get_last_error() in (80,183):
                     return "Already exists. Nothing overwritten. Choose another name."
@@ -166,15 +180,15 @@ def _create(note,stop,*,folder=None):
                 raise
             with os.fdopen(fd,"r+b",buffering=0) as file:
                 if stop.is_set():
-                    return "Stopped. Empty file created at "+str(note.path)
+                    return "Stopped. Empty file created at "+str(path)
                 if file.write(data)!=len(data):
                     raise OSError("Partial write")
                 os.fsync(fd)
                 file.seek(0)
                 if file.read()!=data:
                     raise OSError("Verification failed")
-        return "Saved and verified "+str(note.path)
+        return "Saved and verified "+str(path)
     except OSError:
         if created:
-            return "Incomplete or unverified file. Inspect "+str(note.path)
+            return "Incomplete or unverified file. Inspect "+str(path)
         return "Cannot create this note safely. No file written."
