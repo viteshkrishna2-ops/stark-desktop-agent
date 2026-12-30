@@ -34,6 +34,41 @@ minimized. The review panel shows which shortcuts Windows accepted.
   phrase. **Dictate** only fills the task field for editing. No background
   listening is enabled. Use Stop or its keyboard shortcut after recording.
 
+## Find sources without naming a website
+
+Try **Speak and run**, or type “Research what a solar eclipse is and
+save a short report called Eclipse notes.” Another example is “Find
+public sources about what causes coral bleaching and write a brief
+called Reef stress.”
+
+1. **Approve public search** sends the displayed topic to English
+   Wikipedia's public index. The request identifies the public Stark
+   project. It excludes the transcript, output name, local files and
+   browser session. Check the topic for personal details before approval.
+2. **Approve public research** reviews up to four exact page addresses
+   ranked locally from article and external links. Stark reads them in
+   order in isolated, script-free Edge sessions until two sites have
+   matching statements. It skips inaccessible pages within this list.
+   No forms, shared tabs, redirect following or extra searches are allowed.
+3. **Recheck and save** revisits only the two cited pages. A changed
+   passage, heading, destination or section anchor blocks the save.
+   Stark creates a new Word report, verifies the bytes and reads back
+   its contents. Ask “Show me the sources” or “What did you find?”
+   to check the local file again.
+
+This first version handles one short public topic and a new filename.
+The index has limited coverage. Two websites can rely on the same
+underlying source. Read the excerpts in context before relying on them.
+If there are fewer than two matches, no report is saved. You can still
+name two specific sites below. Each approval expires after 90 seconds.
+Stop cancels remaining work, including a pending result from the index.
+It cannot recall a request already sent.
+
+Run **python -B check_discovery.py** on Windows for review, Stop,
+fallback and stale citation checks. Add **--public** for live reading,
+synthesized speech through local Whisper and temporary Word reports.
+The tests supply approvals programmatically.
+
 ## Compare websites in a Word report
 
 Use **Speak and run** or type a request. For example, try one of these.

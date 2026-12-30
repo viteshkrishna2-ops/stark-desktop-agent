@@ -8,6 +8,7 @@ import subprocess
 import time
 
 import comparison
+import discovery
 import document_read as documents
 import new_note
 import word_report
@@ -17,6 +18,7 @@ from command_language import request
 from navigation import Desktop
 from site_search import SITES
 from web_plan import AssistantError, Choice, INJECTION, SENSITIVE, View, validate_url
+from web_session import Session
 
 NAMES="|".join(re.escape(s) for s in sorted(SITES,key=len,reverse=True))
 SITE=re.compile(rf"(?i)\b(?:use|using|from|at|on|consult|read|check|visit|research|go to) (?:the )?"
@@ -59,6 +61,7 @@ class Request:
     show: bool=False
     others: tuple=()
     original: "Saved | None"=None
+    discovered: bool=False
 
     @property
     def urls(self):
@@ -68,6 +71,11 @@ class Request:
         if self.others:
             revision=("Recheck the original "+str(self.original.draft.note.path)+" and create a separate copy.\n"
                       if self.original else "")
+            if self.discovered:
+                return (revision+"Check "+", ".join(self.topics)+" on up to these exact pages, in order. "
+                        "Stop at two supported sites.\n"+"\n".join(self.urls)+
+                        "\nIsolated Edge, scripts off. No redirects, forms, further links or shared tabs. "
+                        "Review the excerpts before saving "+str(new_note.word_destination(self.name)))
             return (revision+"Compare "+", ".join(self.topics)+" in separate isolated Edge sessions\n"+
                     "\n".join(self.urls)+"\nUp to three exact topic links per host. No forms or shared tabs. "
                     "Local Ollama may select short excerpts. Review before saving a new Word report at "+
@@ -81,15 +89,28 @@ class Request:
                 str(new_note.destination(self.name))+(" and opening in Notepad." if self.show else "."))
 
 
-def word_request(urls,fields,name,original=None):
+def word_name(name):
     name=re.sub(r"(?i)(?: dot doc ?x|\.docx)$","",name.strip())
     if not safe(name) or UNSAFE.search(name) or re.search(r"(?i)\b(?:then|open|and save)\b",name):
         raise AssistantError("Choose a simple new Word filename.")
     path=new_note.word_destination(name+".docx")
-    if original and path==original.draft.note.path:
+    return path.name
+
+
+def word_request(urls,fields,name,original=None,*,discovered=False):
+    name=word_name(name)
+    if original and new_note.word_destination(name)==original.draft.note.path:
         raise AssistantError("Use a different name for the revision. The original stays unchanged.")
     validate_topics(fields)
-    return Request(urls[0],"",fields,path.name,others=urls[1:],original=original)
+    return Request(urls[0],"",fields,name,others=urls[1:],original=original,discovered=discovered)
+
+
+def discover(search,stop,progress):
+    progress("Finding public sources for "+search.topic)
+    payload=discovery.lookup(search.topic,stop)
+    documents.guard(stop)
+    urls=discovery.candidates(search.topic,payload)
+    return word_request(urls,(search.topic,),search.name,discovered=True)
 
 
 def parse(goal):
@@ -102,9 +123,17 @@ def parse(goal):
                 raise AssistantError(comparison.HELP)
             urls,topics,name=multi
             return word_request(urls,parse_topics(topics),name)
+    site=SITE.search(text)
+    if not site and len(text)<=520:
+        goal=discovery.parse(SOURCE_WORDS.sub("",text))
+        if goal:
+            if not text.isprintable() or any(rx.search(text) for rx in (UNSAFE,PRIVATE,INJECTION)):
+                raise AssistantError(discovery.HELP)
+            topic,name=goal
+            validate_topics((topic,))
+            return discovery.Search(topic,word_name(name))
     if not re.search(r"(?i)\b(?:save|write|put|create|make|store|keep|record|collect)\b",text):
         return None
-    site=SITE.search(text)
     if not site:
         return None
     # Preserve Stark's earlier single exact-match and deliberate URL workflows.
@@ -287,7 +316,7 @@ def followup(goal,saved):
         if revision:
             if not text.isprintable() or any(rx.search(text) for rx in (UNSAFE,PRIVATE,INJECTION)):
                 raise AssistantError("Revise one topic and give the copy a new name.")
-            return word_request(saved.draft.job.urls,*revision,original=saved)
+            return word_request(saved.draft.job.urls,*revision,original=saved,discovered=saved.draft.job.discovered)
         if re.fullmatch(r"(?i)(?:do (?:they|the sources) agree|(?:show|list) (?:the )?(?:differences|conflicts)|where do they differ)",text):
             return Followup(saved,"all")
     ref=rf"(?:it|that|this|(?:that |the |my |the last |my last )?{DOCUMENT})"
@@ -341,7 +370,7 @@ def answer(job,stop):
 
 
 # Fixed observer for isolated Edge only. No field values, hidden text or page instructions.
-OBSERVE="""() => {
+OBSERVE="""(proseOnly=false) => {
   const visible=e=>e && e.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
     e.getClientRects().length && !e.closest('nav,form,footer,aside,[inert],[aria-hidden=true],[contenteditable]');
   const text=e=>visible(e)?e.innerText.replace(/\\s+/g,' ').trim():"";
@@ -358,6 +387,9 @@ OBSERVE="""() => {
       section=anchor(e)||anchor(e.closest('section'));
       continue;
     }
+    if (proseOnly && (e.tagName!=='P' ||
+        e.closest('li,table,figure,blockquote,dl,[role=doc-endnotes],.reflist,.references,.mw-references-wrap') ||
+        /^(?:references|sources|further reading|external links|bibliography|notes|citations)\\b/i.test(heading))) continue;
     if(e.tagName==='DT') {
       let next=e.nextElementSibling;
       while(next?.tagName==='DT') next=next.nextElementSibling;
@@ -514,8 +546,73 @@ class Snapshot:
     facts: tuple
 
 
+def read_public(url,stop):
+    """One script-free document, no subrequests, search snippets or link traversal."""
+    session=Session("Read public evidence",(url,),stop,online=True,headless=True)
+    try:
+        before=session.start()
+        data=session.pages[0].evaluate(OBSERVE,True)
+        after=session.observe()
+        if (before!=after or data["url"]!=url or after.url!=url or after.pages!=(url,)):
+            raise AssistantError("Public page changed while reading.")
+        rows=data["rows"]
+        if url.startswith("https://en.wikipedia.org/wiki/"):
+            # Split after sentence punctuation before a footnote. Do not copy
+            # another page's reference numbers or join non-contiguous text.
+            for row in rows:
+                row[1]=re.sub(r"(?<=[.!?])(?:\[\d+\])+(?=\s|$)","",row[1])
+        return passages(rows)
+    finally:
+        session.close()
+
+
+def gather_discovered(job,stop,progress,expected=None,*,reader=None):
+    urls=[]
+    facts=[]
+    if (not 2<=len(job.urls)<=discovery.LIMIT or job.link or job.show
+            or len(set(job.urls))!=len(job.urls) or (expected and len(job.urls)!=2)):
+        raise AssistantError("Check the approved source list.")
+    for url in job.urls:
+        documents.guard(stop)
+        if discovery.eligible(url)!=url:
+            raise AssistantError("Unverified public address.")
+        progress("Checking "+url)
+        try:
+            rows=(reader or read_public)(url,stop)
+        except Exception as exc:
+            documents.guard(stop)
+            if expected or job.original:
+                raise AssistantError("Reviewed source unavailable. Nothing saved. "+url) from exc
+            progress("Skipping unavailable page "+url)
+            continue
+        documents.guard(stop)
+        group=[]
+        for topic in job.topics:
+            if expected:
+                prior=expected.facts[len(facts)+len(group)]
+                if (prior.url!=url or prior.topic!=topic or (prior.heading,prior.text,prior.anchor) not in rows):
+                    raise AssistantError("Source evidence changed. Nothing saved. "+url)
+                group.append(prior)
+            else:
+                row=discovery.evidence(topic,rows)
+                if not row:
+                    break
+                group.append(Fact(topic,url,*row))
+        if len(group)==len(job.topics):
+            facts.extend(group)
+            urls.append(url)
+            if len(urls)==2:
+                break
+    documents.guard(stop)
+    if len(urls)!=2:
+        raise AssistantError("Could not verify two matching sources. Nothing saved. Try another topic or name two pages.")
+    return tuple(urls),tuple(facts)
+
+
 def gather(job,stop,progress,expected=None,**options):
     """One bounded session per reviewed host. Rechecks never ask the model to reselect."""
+    if job.discovered:
+        return gather_discovered(job,stop,progress,expected,**options)
     facts=[]
     landings=[]
     count=len(job.topics)
@@ -547,6 +644,9 @@ def research(job,stop,progress,**options):
         job.original.check(stop)
     landings,facts=gather(job,stop,progress,**options)
     documents.guard(stop)
+    if job.discovered:
+        # Discard unused candidates before review. Saving can never substitute a new site.
+        job=replace(job,url=landings[0],others=landings[1:])
     with ExitStack() as hold:
         folder=new_note.folder_identity(hold)
     draft=Draft(job,facts,folder,landings[0],Desktop().resolve("notepad") if job.show else (),landings[1:])

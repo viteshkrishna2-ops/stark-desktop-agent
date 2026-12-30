@@ -37,6 +37,14 @@ def finding(facts):
             return f'Of these excerpts, only {urlsplit(fact.url).hostname} specifies “{phrase[0]}”.'
     if len(set(figures))==1 and figures[0]:
         return "The figures match. The descriptions differ in wording."
+    # Highlight a shared passage without treating matching language as independent proof.
+    words=facts[0].text.rstrip(".").split()
+    for size in range(min(12,len(words)),4,-1):
+        for start in range(len(words)-size+1):
+            phrase=" ".join(words[start:start+size]).strip(",.")
+            if (len(phrase)<=85 and phrase.casefold() not in facts[0].topic.casefold()
+                    and all(re.search(r"(?<!\w)"+re.escape(phrase)+r"(?!\w)",f.text,re.I) for f in facts[1:])):
+                return f'All excerpts include “{phrase}”.'
     return "The descriptions differ in wording."
 
 

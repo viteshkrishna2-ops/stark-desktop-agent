@@ -11,6 +11,7 @@ from tkinter import ttk
 
 import document_read as documents
 import research
+from discovery import Search
 from command_language import direct_launch, request, spoken_draft
 from note_draft import Draft, Excerpt, parse_draft, run as run_draft
 from new_note import Note, ReadNote, parse_note, from_result, save
@@ -541,7 +542,7 @@ class Launcher:
                             self.status.set("Check the transcript before planning.")
                     else:
                         self.status.set("No speech recognized.")
-                elif isinstance(result,research.Draft):
+                elif isinstance(result,(research.Request,research.Draft)):
                     self.review_research(result)
                 elif isinstance(result,documents.Pick):
                     self.request_selection(result,token)
@@ -640,7 +641,9 @@ class Launcher:
         self.entry.configure(state="normal")
         self.status.set(job.review())
         label="Approve public research"
-        if isinstance(job,research.Request) and job.others:
+        if isinstance(job,Search):
+            label="Approve public search"
+        elif isinstance(job,research.Request) and job.others:
             self.status.set("Check each public site, topic and output path before approving.")
             self.show_report(job.review())
         elif isinstance(job,research.Draft):
@@ -672,6 +675,9 @@ class Launcher:
             event={"final":True}
             saving=isinstance(job,research.Draft)
             try:
+                if isinstance(job,Search):
+                    self.events.put((token,research.discover(job,token,progress)))
+                    return
                 if isinstance(job,research.Request):
                     draft=research.research(job,token,progress)
                     self.events.put((token,draft))
@@ -704,7 +710,7 @@ class Launcher:
 
     def start_run(self):
         proposal = self.pending
-        is_research=isinstance(proposal,(research.Request,research.Draft,research.Followup))
+        is_research=isinstance(proposal,(Search,research.Request,research.Draft,research.Followup))
         if (is_research or isinstance(proposal,(documents.Source,Draft,Excerpt,Note,ReadNote))) and time.monotonic()>=self.note_deadline:
             self.reset_task()
             self.status.set("Note review expired. Plan again.")
