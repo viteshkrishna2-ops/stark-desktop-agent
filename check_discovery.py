@@ -1,5 +1,6 @@
 """Opt-in, reviewed research through the launcher. Writes only temporary reports."""
 from pathlib import Path
+from contextlib import closing
 import sys
 import tempfile
 from threading import Event
@@ -12,6 +13,7 @@ from check_voice_browser import Stream, synthesize
 import discovery
 import new_note
 import research as r
+from web_session import Session, StaticProcess
 
 SPOKEN="Research what a solar eclipse is and save a short report called Eclipse notes."
 QUESTION="Find public sources about what causes coral bleaching and write a brief called Reef stress."
@@ -59,7 +61,7 @@ def offline():
             assert app.pending.discovered and not read.called
             assert all(url in app.report_preview.get("1.0","end-1c") for url in app.pending.urls)
             scope=app.pending.urls
-            def page(url,stop):
+            def page(url,stop,**options):
                 if url==ARTICLE:
                     raise OSError("unavailable")
                 return [("Climate","A rain shadow is a dry area beyond a mountain range.","ridge")]
@@ -67,7 +69,7 @@ def offline():
             approve(root,app)
             assert isinstance(app.pending,r.Draft),app.status.get()
             assert app.pending.job.urls==scope[1:] and not app.pending.note.path.exists()
-            read.side_effect=lambda url,stop:[("Climate",page(url,stop)[0][1],"moved")]
+            read.side_effect=lambda url,stop,**kw:[("Climate",page(url,stop)[0][1],"moved")]
             approve(root,app)
             assert "changed" in app.status.get() and not app.report
             assert [call.args[0] for call in read.call_args_list]==[*scope,scope[1]]
@@ -75,6 +77,27 @@ def offline():
             print("Search edit, expiry, Stop, separate site review, approved fallback and changed anchor passed.",flush=True)
         finally:
             close(root,app)
+
+
+def isolation():
+    """Repeat a single origin so leaking even same-site cookies would be visible."""
+    with closing(StaticProcess()) as process:
+        for i in range(2):
+            fixture={OTHER:"<main><p>Rain shadow evidence for isolation checks.</p></main>"}
+            with closing(Session("Read evidence",(OTHER,),Event(),fixtures=fixture,
+                                 headless=True,process=process)) as session:
+                view=session.start()
+                assert not session.context.cookies() and view.pages==(OTHER,)
+                assert len(process.browser.contexts)==1
+                if not i:
+                    browser=process.browser
+                    session.context.add_cookies([{"name":"fixture","value":"one","url":OTHER}])
+                    assert len(session.context.cookies())==1
+                else:
+                    assert browser is process.browser
+            assert not browser.contexts
+    assert not browser.is_connected()
+    print("One process, separate contexts, no cookies carried over, browser closed.",flush=True)
 
 
 def public():
@@ -120,5 +143,6 @@ def public():
 
 if __name__=="__main__":
     offline()
+    isolation()
     if sys.argv[1:]==["--public"]:
         public()

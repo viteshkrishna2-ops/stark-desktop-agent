@@ -24,8 +24,40 @@ READ = """els => els.slice(0,60).map(e=>{
 })"""
 
 
+class StaticProcess:
+    """One temporary Edge process per read pass. Each Session owns a fresh context."""
+
+    def __init__(self,headless=True):
+        self.headless=headless
+        self.driver=self.browser=None
+
+    def start(self):
+        if self.browser is not None:
+            return self.browser
+        for root in (Path(__file__).resolve().parent,Path(__file__).resolve().parent.parent/"stark-browser"):
+            path=root/"build"/"browser_deps"
+            if path.is_dir() and str(path) not in sys.path:
+                sys.path.append(str(path))
+        from playwright.sync_api import sync_playwright
+        if self.driver is None:
+            self.driver=sync_playwright().start()
+        self.browser=self.driver.chromium.launch(executable_path=str(browser_path()),
+            headless=self.headless,chromium_sandbox=True,timeout=30000,
+            args=["--disable-background-networking","--no-first-run"])
+        return self.browser
+
+    def close(self):
+        try:
+            if self.browser:
+                self.browser.close()
+        finally:
+            if self.driver:
+                self.driver.stop()
+            self.driver=self.browser=None
+
+
 class Session:
-    def __init__(self, goal, urls, stop, fixtures=None, online=False, headless=False, port=11434):
+    def __init__(self, goal, urls, stop, fixtures=None, online=False, headless=False, port=11434,*,process=None):
         if not 1<=len(urls)<=4 or len(set(urls)) != len(urls):
             raise AssistantError("Choose one to four distinct pages.")
         if not goal.strip() or len(goal)>600 or SENSITIVE.search(goal):
@@ -44,7 +76,9 @@ class Session:
         self.headless, self.port = headless, port
         self.pages, self.history = [], []
         self.index = 0
-        self.driver = self.browser = self.context = self.ticket = self.review = None
+        self.process=process or StaticProcess(headless)
+        self.owns_process=process is None
+        self.context = self.ticket = self.review = None
         self.attempts = 0
         self.explore = False
         self.discovered = set()
@@ -58,11 +92,11 @@ class Session:
 
     def close(self):
         try:
-            if self.browser:
-                self.browser.close()
+            if self.owns_process:
+                self.process.close()
+            elif self.context:
+                self.context.close()
         finally:
-            if self.driver:
-                self.driver.stop()
             self.invalid = True
 
     def _route(self, route):
@@ -92,16 +126,9 @@ class Session:
 
     def start(self):
         self.guard()
-        for root in (Path(__file__).resolve().parent,Path(__file__).resolve().parent.parent/"stark-browser"):
-            path = root/"build"/"browser_deps"
-            if path.is_dir() and str(path) not in sys.path:
-                sys.path.append(str(path))
-        from playwright.sync_api import sync_playwright
-        self.driver = sync_playwright().start()
-        self.browser = self.driver.chromium.launch(executable_path=str(browser_path()),
-            headless=self.headless, chromium_sandbox=True, timeout=30000,
-            args=["--disable-background-networking","--no-first-run"])
-        self.context = self.browser.new_context(accept_downloads=False,service_workers="block",
+        browser=self.process.start()
+        self.guard()
+        self.context = browser.new_context(accept_downloads=False,service_workers="block",
             offline=self.fixtures is not None,java_script_enabled=False,permissions=[],
             viewport={"width":950,"height":680})
         self.context.set_default_timeout(2500)

@@ -129,6 +129,7 @@ def review(root, proposal):
 class Launcher:
     def __init__(self, root,*,warmup=None):
         self.root = root
+        self.closed = False
         self.warmup=warmup if warmup is not None else Warmup()
         self.events = queue.Queue()
         self.cancel = threading.Event()
@@ -214,6 +215,10 @@ class Launcher:
         self.timer = root.after(60,self.poll)
 
     def close(self):
+        if self.closed:
+            return
+        self.closed=True
+        self.root.after_cancel(self.timer)
         self.stop()
         self.root.destroy()
 

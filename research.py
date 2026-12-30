@@ -1,5 +1,5 @@
 """Scoped public reading to new, verified text or Word reports. No model-authored facts."""
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import ctypes as c
 from ctypes import wintypes as w
 from dataclasses import dataclass, replace
@@ -18,7 +18,7 @@ from command_language import request
 from navigation import Desktop
 from site_search import SITES
 from web_plan import AssistantError, Choice, INJECTION, SENSITIVE, View, validate_url
-from web_session import Session
+from web_session import Session, StaticProcess
 
 NAMES="|".join(re.escape(s) for s in sorted(SITES,key=len,reverse=True))
 SITE=re.compile(rf"(?i)\b(?:use|using|from|at|on|consult|read|check|visit|research|go to) (?:the )?"
@@ -546,9 +546,9 @@ class Snapshot:
     facts: tuple
 
 
-def read_public(url,stop):
+def read_public(url,stop,*,process=None):
     """One script-free document, no subrequests, search snippets or link traversal."""
-    session=Session("Read public evidence",(url,),stop,online=True,headless=True)
+    session=Session("Read public evidence",(url,),stop,online=True,headless=True,process=process)
     try:
         before=session.start()
         data=session.pages[0].evaluate(OBSERVE,True)
@@ -566,7 +566,7 @@ def read_public(url,stop):
         session.close()
 
 
-def gather_discovered(job,stop,progress,expected=None,*,reader=None):
+def gather_discovered(job,stop,progress,expected,reader):
     urls=[]
     facts=[]
     if (not 2<=len(job.urls)<=discovery.LIMIT or job.link or job.show
@@ -578,7 +578,7 @@ def gather_discovered(job,stop,progress,expected=None,*,reader=None):
             raise AssistantError("Unverified public address.")
         progress("Checking "+url)
         try:
-            rows=(reader or read_public)(url,stop)
+            rows=reader(url,stop)
         except Exception as exc:
             documents.guard(stop)
             if expected or job.original:
@@ -609,10 +609,14 @@ def gather_discovered(job,stop,progress,expected=None,*,reader=None):
     return tuple(urls),tuple(facts)
 
 
-def gather(job,stop,progress,expected=None,**options):
+def gather(job,stop,progress,expected=None,*,reader=None,**options):
     """One bounded session per reviewed host. Rechecks never ask the model to reselect."""
     if job.discovered:
-        return gather_discovered(job,stop,progress,expected,**options)
+        # Never keep a browser alive across approvals or reuse a site's storage.
+        with closing(StaticProcess()) as process:
+            def isolated(url,token):
+                return read_public(url,token,process=process)
+            return gather_discovered(job,stop,progress,expected,reader or isolated)
     facts=[]
     landings=[]
     count=len(job.topics)

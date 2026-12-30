@@ -38,12 +38,12 @@ def setup(text):
 
 
 def finish(root,app):
-    wait(root,lambda:not (getattr(app,"worker",None) and app.worker.is_alive()) and
-         app.events.empty() and app.entry.cget("state")=="normal",100)
+    wait(root,lambda:app.closed or (not (getattr(app,"worker",None) and app.worker.is_alive()) and
+         app.events.empty() and app.entry.cget("state")=="normal"),100)
+    assert not app.closed,"Test launcher closed during the operation"
 
 
 def close(root,app):
-    root.after_cancel(app.timer)
     app.close()
 
 
