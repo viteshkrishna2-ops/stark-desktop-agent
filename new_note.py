@@ -103,11 +103,38 @@ def pin(path,stack):
     if (not kernel.GetFileInformationByHandleEx(w.HANDLE(handle),9,c.byref(info),8)
             or info[0]&0x400 or not info[0]&0x10):
         raise AssistantError("Unsafe notes folder. Nothing saved.")
+    return w.HANDLE(handle)
+
+
+def folder_identity(stack):
+    """Bind a review to the fixed-drive directory or its verified parent if absent."""
+    if os.name!="nt" or not re.fullmatch(r"[A-Za-z]:",ROOT.drive) or c.windll.kernel32.GetDriveTypeW(ROOT.anchor)!=3:
+        raise AssistantError("Use a local fixed drive.")
+    handle=None
+    for parent in reversed(ROOT.parents):
+        if parent!=Path(ROOT.anchor):
+            handle=pin(parent,stack)
+    try:
+        handle=pin(ROOT,stack)
+        exists=True
+    except FileNotFoundError:
+        exists=False
+    info=(w.DWORD*13)()
+    if not handle or not c.windll.kernel32.GetFileInformationByHandle(handle,c.byref(info)):
+        raise AssistantError("Cannot identify the document folder.")
+    return (str(ROOT),exists,info[7],info[11],info[12])
 
 
 def save(note,stop):
     if not isinstance(note,Note) or prepare(note.name,note.body)!=note or os.name!="nt":
         raise AssistantError("Invalid save review.")
+    return _create(note,stop)
+
+
+def _create(note,stop,*,folder=None):
+    """Shared Windows writer. Callers validate the specific reviewed format first."""
+    if os.name!="nt" or destination(note.name)!=note.path:
+        raise AssistantError("Invalid local document target.")
     import msvcrt
     data=note.body.encode("utf-8")
     created=False
@@ -115,16 +142,12 @@ def save(note,stop):
         with ExitStack() as stack:
             if stop.is_set():
                 return "Stopped before saving."
-            if not re.fullmatch(r"[A-Za-z]:",ROOT.drive) or c.windll.kernel32.GetDriveTypeW(ROOT.anchor)!=3:
-                raise AssistantError("Use a local fixed drive.")
-            for parent in reversed(ROOT.parents):
-                if parent!=Path(ROOT.anchor):
-                    pin(parent,stack)
-            try:
+            current=folder_identity(stack)
+            if folder is not None and folder!=current:
+                raise AssistantError("Document folder changed. Nothing saved.")
+            if not current[1]:
                 ROOT.mkdir()
-            except FileExistsError:
-                pass
-            pin(ROOT,stack)
+                pin(ROOT,stack)
             if stop.is_set():
                 return "Stopped before saving."
             kernel=c.WinDLL("kernel32",use_last_error=True)

@@ -34,6 +34,56 @@ minimized. The review panel shows which shortcuts Windows accepted.
   phrase. **Dictate** only fills the task field for editing. No background
   listening is enabled. Use Stop or its keyboard shortcut after recording.
 
+## Research a public website and save a sourced report
+
+Use **Speak and run** or type a complete request in the main task field.
+Try one of these requests.
+
+- “Using Python documentation glossary, look up iterator and iterable and
+  save the findings as Study notes.”
+- “Create a brief called Language notes about function and argument from
+  the Python docs glossary.”
+- “Research how the break statement works and what the continue statement
+  does on https://docs.python.org/3/tutorial/controlflow.html and save
+  the findings as Loop notes then open it in Notepad.”
+
+1. Check the site, requested facts, destination and optional Notepad launch.
+   Choose **Approve public research**. Stark uses a fresh isolated Edge
+   session. It can follow a named document link and up to three exact
+   same-host topic links. It never submits a form or uses a shared tab.
+2. Read the scrollable preview. Each topic has a short source excerpt and
+   a numbered URL. Where available, glossary links include the term anchor.
+   Local Ollama can select among relevant numbered passages when the text
+   is ambiguous. Only observed text is saved. Check that the passage answers
+   the question. Missing evidence pauses the task.
+3. Choose **Recheck and save** or **Recheck, save and open**. Stark opens
+   fresh public pages to confirm the links and passages. It checks the
+   destination directory, creates a new UTF-8 text file in **Stark Notes**
+   and compares its bytes with the preview. It refuses to overwrite.
+   An optional Notepad check verifies the application, window title and
+   displayed text without typing or moving focus to read the editor.
+
+Use **Speak and run** again to ask “What about the iterator?”, “Which sources
+did you use?”, “Where did you save it?” or “What did you find?”. These
+questions recheck the exact saved file. They do not fetch the site again.
+If a long topic sounds slightly different, Stark can suggest one close
+match. Check the proposed topic and approve before seeing an answer.
+The save review grants local follow-up reads for five minutes. After that
+or after Stop, approve another read. “Open the report in Notepad” always
+requires review. The report context is local to this launcher session.
+
+The workflow supports one public HTTPS site, one to three non-sensitive
+topics and a simple new filename. It samples rendered paragraphs, list
+items, definitions and table rows. It does not provide unrestricted web
+search or independent fact checking. Each approval expires after 90 seconds.
+Stop cancels remaining work. Check any file already created or app already
+launched before retrying.
+
+Run `python -B check_research.py` for offline Windows tests with two source
+pages, file and source changes, and interruptions. Add `--public` for live
+Python documentation, local Ollama and synthesized speech through Whisper.
+The test supplies reviews programmatically and uses temporary output folders.
+
 ## Choose a document and work with its contents
 
 Press **Ctrl+O** while the Stark task field is active, or use **Speak and run**

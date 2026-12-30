@@ -29,12 +29,12 @@ class ReviewChanged(AssistantError):
     """A different observed link needs a new, individual decision."""
 
 
-def local_choice(goal,view,choices,history,stop,*,timings=None):
+def local_choice(goal,view,choices,history,stop,*,timings=None,passages=False):
     """A slow loopback model must not hold the Edge worker open after Stop."""
     messages=Queue(maxsize=1)
     def select():
         try:
-            messages.put(choose(goal,view,choices,history,stop,live=True,timings=timings))
+            messages.put(choose(goal,view,choices,history,stop,live=True,timings=timings,passages=passages))
         except Exception as exc:
             messages.put(exc)
     Thread(target=select,daemon=True).start()

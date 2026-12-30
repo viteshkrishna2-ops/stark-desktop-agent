@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import document_read as documents
+import research
 from command_language import direct_launch, request, spoken_draft
 from note_draft import Draft, Excerpt, parse_draft, run as run_draft
 from new_note import Note, ReadNote, parse_note, from_result, save
@@ -134,6 +135,7 @@ class Launcher:
         self.dialogue = Dialogue()
         self.last_note = None
         self.evidence = None
+        self.report = None
         self.note_deadline = 0
         root.title("Stark   /   Local assistant")
         root.attributes("-topmost", True)
@@ -192,6 +194,13 @@ class Launcher:
                  fg="#bbc6cd",anchor="w").pack(side="left",padx=8)
         self.warm_status=None
         self.show_warmup()
+        self.report_box=tk.Frame(p,bg=p["bg"])
+        self.report_preview=tk.Text(self.report_box,wrap="word",height=9,width=60,bg="#20262c",fg="#dbe6ef",
+                                    font=("Segoe UI",10),relief="flat",state="disabled",padx=8,pady=6)
+        scroll=ttk.Scrollbar(self.report_box,command=self.report_preview.yview)
+        self.report_preview.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y")
+        self.report_preview.pack(side="left",fill="x",expand=True)
         self.buttons = tk.Frame(p,bg=p["bg"])
         self.buttons.pack(fill="x")
         self.next = ttk.Button(self.buttons,text="Continue to review",state="disabled",command=self.accept)
@@ -289,6 +298,8 @@ class Launcher:
         if re.fullmatch(r"(?i)(?:stark[, ]+)?(?:please )?(?:stop|cancel)(?: listening)?[.!?]?",text.strip()):
             self.stop()
             return
+        if self.report and ASK_RESULT.fullmatch(text.strip()):
+            text="What did you find?"
         self.goal.set(text)
         self.entry.configure(state="disabled")
         try:
@@ -329,6 +340,8 @@ class Launcher:
         self.show_warmup()
 
     def stop(self,*,keep_warm=False):
+        if self.report:
+            self.report=replace(self.report,until=0)
         if not keep_warm:
             self.warmup.stop()
         self.end_talk()
@@ -343,6 +356,7 @@ class Launcher:
 
     def reset_task(self):
         self.cancel.set()
+        self.report_box.pack_forget()
         self.entry.configure(state="normal")
         self.pending = None
         self.next.configure(state="disabled")
@@ -379,6 +393,7 @@ class Launcher:
             self.status.set("Finish or stop the current task before choosing a file.")
             return "break"
         self.reset_task()
+        self.report=None
         self.cancel=token=threading.Event()
         self.status.set("Choose one local file. Review the path before reading.")
         try:
@@ -421,12 +436,23 @@ class Launcher:
         self.cancel = token = threading.Event()
         raw = self.goal.get()
         try:
-            goal = self.dialogue.resolve(raw)
-            if ASK_RESULT.fullmatch(raw.strip()):
+            follow=research.followup(raw,self.report)
+            goal=raw if follow else self.dialogue.resolve(raw)
+            if not follow and ASK_RESULT.fullmatch(raw.strip()):
                 self.status.set(goal)
                 return
+            study=follow or research.parse(goal)
         except AssistantError as exc:
             self.status.set(str(exc))
+            return
+        if not follow:
+            self.report=None
+        if study:
+            self.evidence=None
+            self.dialogue.set_goal(goal)
+            self.review_research(study)
+            if follow and follow.mode!="open" and not follow.heard and time.monotonic()<follow.saved.until:
+                self.start_run()
             return
         last_note = self.last_note
         from browser_window import browser_request
@@ -482,6 +508,11 @@ class Launcher:
                     if result.get("final"):
                         if "saved_note" in result:
                             self.last_note = result["saved_note"]
+                        if "report" in result:
+                            self.report=result["report"]
+                            self.last_note=None
+                        if result.get("report_text"):
+                            self.show_report(result["report_text"])
                         self.dialogue.finished(result["message"])
                         if "evidence" in result:
                             self.evidence=result["evidence"]
@@ -509,6 +540,8 @@ class Launcher:
                             self.status.set("Check the transcript before planning.")
                     else:
                         self.status.set("No speech recognized.")
+                elif isinstance(result,research.Draft):
+                    self.review_research(result)
                 elif isinstance(result,documents.Pick):
                     self.request_selection(result,token)
                 elif isinstance(result,(documents.Source,Draft,Excerpt,Note,ReadNote,SiteRequest)):
@@ -549,6 +582,8 @@ class Launcher:
             self.pick_file(choice=choice)
 
     def queue_spoken(self,text):
+        if self.report and ASK_RESULT.fullmatch(text.strip()):
+            text="What did you find?"
         try:
             resolved = self.dialogue.resolve(text)
             if ASK_RESULT.fullmatch(text.strip()):
@@ -590,11 +625,86 @@ class Launcher:
                 self.start_run()
         self.root.after(delay*1000,launch)
 
+    def show_report(self,body):
+        self.report_preview.configure(state="normal")
+        self.report_preview.delete("1.0","end")
+        self.report_preview.insert("1.0",body)
+        self.report_preview.configure(state="disabled")
+        self.report_preview.yview_moveto(0)
+        self.report_box.pack(fill="x",pady=(6,0),before=self.buttons)
+
+    def review_research(self,job):
+        self.pending=job
+        self.note_deadline=time.monotonic()+90
+        self.entry.configure(state="normal")
+        self.status.set(job.review())
+        label="Approve public research"
+        if isinstance(job,research.Draft):
+            self.show_report(job.note.body)
+            label="Recheck, save and open" if job.job.show else "Recheck and save"
+        elif isinstance(job,research.Followup):
+            label="Open verified report" if job.mode=="open" else "Recheck saved report"
+            if job.heard:
+                label="Use reviewed topic"
+        self.run_button.configure(text=label)
+        self.run_button.pack(side="left",pady=(8,0))
+
+    def run_research(self,job):
+        token=self.cancel
+        if (token.is_set() or self.goal.get().strip()!=self.dialogue.goal.strip()
+                or (isinstance(job,research.Followup) and job.saved is not self.report)):
+            self.stop()
+            return
+        self.pending=None
+        self.run_button.pack_forget()
+        self.report_box.pack_forget()
+        self.entry.configure(state="disabled")
+        self.dialogue.started()
+        def progress(text):
+            self.events.put((token,{"message":text}))
+        def work():
+            event={"final":True}
+            saving=isinstance(job,research.Draft)
+            try:
+                if isinstance(job,research.Request):
+                    draft=research.research(job,token,progress)
+                    self.events.put((token,draft))
+                    return
+                if saving:
+                    saved=research.create(job,token,progress)
+                    event.update(report=saved,file=True)
+                    message="Saved and verified "+str(job.note.path)
+                    if job.job.show:
+                        research.open_saved(research.Followup(saved,"open",launcher=job.launcher),token,progress)
+                        message+="\nNotepad title and text verified."
+                elif job.mode=="open":
+                    research.open_saved(job,token,progress)
+                    message="Notepad title and text verified for "+job.saved.draft.note.name
+                else:
+                    event["report_text"]=research.answer(job,token)
+                    message="From the rechecked report "+job.saved.draft.note.name
+            except Exception as exc:
+                reason=str(exc) if isinstance(exc,AssistantError) else "Could not verify the target. Inspect before retrying."
+                if "report" in event:
+                    message="Saved and verified "+str(job.note.path)+"\nNotepad unconfirmed. "+reason
+                else:
+                    message=reason
+                    if saving:
+                        event["file"]=True
+            event["message"]=message
+            self.events.put((token,event))
+        self.worker=threading.Thread(target=work,daemon=not isinstance(job,research.Draft))
+        self.worker.start()
+
     def start_run(self):
         proposal = self.pending
-        if isinstance(proposal,(documents.Source,Draft,Excerpt,Note,ReadNote)) and time.monotonic()>=self.note_deadline:
+        is_research=isinstance(proposal,(research.Request,research.Draft,research.Followup))
+        if (is_research or isinstance(proposal,(documents.Source,Draft,Excerpt,Note,ReadNote))) and time.monotonic()>=self.note_deadline:
             self.reset_task()
             self.status.set("Note review expired. Plan again.")
+            return
+        if is_research:
+            self.run_research(proposal)
             return
         if isinstance(proposal,documents.Source):
             if self.cancel.is_set():

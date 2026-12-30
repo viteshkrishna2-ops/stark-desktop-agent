@@ -1,0 +1,512 @@
+"""Scoped public reading to a new, verified text document. No model-authored facts."""
+from contextlib import ExitStack
+import ctypes as c
+from ctypes import wintypes as w
+from dataclasses import dataclass
+import re
+import subprocess
+import time
+
+import document_read as documents
+import new_note
+from browser_agent import Agent, MANUAL, PRIVATE, clean, local_choice
+from browser_live import Edge
+from command_language import request
+from navigation import Desktop
+from site_search import SITES
+from web_plan import AssistantError, Choice, INJECTION, SENSITIVE, View, validate_url
+
+NAMES="|".join(re.escape(s) for s in sorted(SITES,key=len,reverse=True))
+SITE=re.compile(rf"(?i)\b(?:use|using|from|at|on|consult|read|check|visit|research|go to) (?:the )?"
+                rf"(?P<address>(?:https://)?[a-z0-9.-]+\.[a-z]{{2,}}(?:/[\w./~-]*)?|{NAMES})"
+                r"(?:(?:['’]s)? (?:the )?(?P<glossary>glossary)| via (?:the )?(?P<link>[\w -]{1,55}?)(?=,| then | and |$))?"
+                r"(?=[ ,.]|$)")
+UNSAFE=re.compile(r"\b(?:not|never|don't|instead|unless|except|skip|without|ignore|overwrite|replace|"
+                  r"append|send|share|submit|post|upload|buy|delete|pay|email|message|execute|run|launch|"
+                  r"current tab|shared tab|selected tab|sign in|sign up)\b",re.I)
+SOURCE_WORDS=re.compile(r"(?i)(?:,? (?:and )?(?:with (?:the |its |their )?(?:source links?|sources?|citations?)|"
+                        r"(?:include|cite|list|add) (?:your |its |the |their )?(?:sources?|citations?)))\b")
+END=re.compile(r'(?i)(?:,? (?:and then |then |and )?|, )'
+               r'(?:save|write|put|create|make|store|keep|record|collect) '
+               r'(?:(?:it|that|them|these|the (?:results?|answers?|facts|findings|definitions|details|notes?|report)) )?'
+               r'(?:(?:in|into|to|as) )?(?:(?:a |an |new |a new |the )?(?:local |text )?'
+               r'(?:file|note|document|brief|report) )?(?:called|named|as|under) "?([^"]+?)"?$')
+DOCUMENT=r"(?:report|notes?|brief|file|document|research|findings|results?)"
+
+
+def safe(text):
+    return (text and text.isprintable() and not any(rx.search(text) for rx in (INJECTION,SENSITIVE,PRIVATE)))
+
+
+def filename(text):
+    name=re.sub(r"(?i) dot (?:text|txt)$",".txt",text.strip())
+    if "." not in name:
+        name+=".txt"
+    if not safe(name) or UNSAFE.search(name) or re.search(r"(?i)\b(?:then|open|and save)\b",name):
+        raise AssistantError("Choose a simple new text filename.")
+    new_note.destination(name)
+    return name
+
+
+@dataclass(frozen=True)
+class Request:
+    url: str
+    link: str
+    topics: tuple
+    name: str
+    show: bool=False
+
+    def review(self):
+        return ("Research in isolated Edge on "+self.url+
+                ("\nFollow the observed document link “"+self.link+"”." if self.link else "")+
+                "\nRead up to three exact topic links on this host. No forms or shared tabs."
+                "\nFind evidence for "+", ".join(self.topics)+
+                ". Local Ollama may select among short public excerpts."
+                "\nReview the findings before a fresh source check and creation of "+
+                str(new_note.destination(self.name))+(" and opening in Notepad." if self.show else "."))
+
+
+def parse(goal):
+    text=request(goal).rstrip(".?!")
+    if not re.search(r"(?i)\b(?:save|write|put|create|make|store|keep|record|collect)\b",text):
+        return None
+    site=SITE.search(text)
+    if not site:
+        return None
+    # Preserve Stark's earlier single exact-match and deliberate URL workflows.
+    if not re.search(r"(?i)\b(?:research|look up|gather|definitions?|define|about|brief|report|"
+                     r"facts|sources?|citations?|find out|glossary|what (?:is|are)|compare|findings|"
+                     r"investigate|summari[sz]e)\b",text):
+        return None
+    if (len(text)>520 or not text.isprintable() or UNSAFE.search(text) or INJECTION.search(text)
+            or PRIVATE.search(text) or len(list(SITE.finditer(text)))!=1):
+        raise AssistantError("Use one public site, one to three topics and a new filename.")
+    raw=site["address"]
+    address=SITES.get(raw.lower(),raw)
+    if not address.startswith("https://"):
+        address="https://"+address
+    if "/" not in address[8:]:
+        address+="/"
+    url=validate_url(address)
+    link=site["glossary"] or site["link"] or ""
+    body=(text[:site.start()].rstrip(" ,")+" "+text[site.end():].lstrip(" ,")).strip()
+    route=re.match(r'(?i)^(?:and )?(?:open|follow) (?:the )?"?([\w -]{1,55}?)"?,? then ',body)
+    if route and not link:
+        link=route[1]
+        body=body[route.end():]
+    if link and (not safe(link) or MANUAL.search(link)):
+        raise AssistantError("Choose a public reading link.")
+    body=SOURCE_WORDS.sub("",body).strip(" ,")
+    opening=re.search(r"(?i),? (?:and then |then |and )?(?:open|show) (?:it|the (?:file|report|note|document)) in note ?pad$",body)
+    if opening:
+        body=body[:opening.start()]
+    output=END.search(body)
+    if output:
+        name=filename(output[1])
+        topics=body[:output.start()].strip(" ,")
+    else:
+        front=re.fullmatch(r'(?i)(?:make|create|write|save) (?:me )?(?:a )?(?:new )?(?:text )?'
+                           r'(?:file|report|brief|note|document) (?:named|called) "?(.+?)"? '
+                           r'(?:about|on|covering|for|with) (.+)',body)
+        if not front:
+            raise AssistantError("Say what to research and finish with “save as” and a new name.")
+        name=filename(front[1])
+        topics=front[2]
+    topics=re.sub(r"(?i)^(?:and |then |to |for )?(?:(?:look up|research|gather|find out|find|get|compare|"
+                  r"investigate|summari[sz]e|explain|define|collect|tell me about|check|read) )?"
+                  r"(?:(?:the )?(?:definitions?|facts|details|information|meanings?) (?:of|on|for|about) )?", "",topics)
+    topics=re.sub(r"(?i)^(?:about |what (?:is|are) |what (?:do|does) )","",topics)
+    topics=re.sub(r"(?i) (?:mean|are|is)$","",topics)
+    fields=tuple(re.sub(r"(?i)^(?:what is |what (?=an? )|define )?(?:the |an? )?","",part.strip()).strip(' "?')
+                 for part in re.split(r",\s*(?:and )?|\s+(?:and|versus|vs\.?)\s+",topics,flags=re.I))
+    if (not 1<=len(fields)<=3 or len({clean(f) for f in fields})!=len(fields)
+            or any(not re.fullmatch(r"[A-Za-z0-9][a-zA-Z0-9 _'().-]{0,72}",f)
+                   or not safe(f) or MANUAL.search(f) or re.search(r"(?i)\b(?:then|open|save|write|click|search)\b",f)
+                   for f in fields)):
+        raise AssistantError("Name one to three distinct public topics separated by “and”.")
+    return Request(url,link,fields,name,bool(opening))
+
+
+@dataclass(frozen=True)
+class Fact:
+    topic: str
+    url: str
+    heading: str
+    text: str
+    anchor: str=""
+
+    @property
+    def citation(self):
+        if self.anchor and not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.:-]{0,90}",self.anchor):
+            raise AssistantError("Unverified source anchor.")
+        return validate_url(self.url)+("#"+self.anchor if self.anchor else "")
+
+
+@dataclass(frozen=True)
+class Draft:
+    job: Request
+    facts: tuple
+    folder: tuple
+    landing: str
+    launcher: tuple=()
+
+    @property
+    def note(self):
+        if tuple(f.topic for f in self.facts)!=self.job.topics or not 1<=len(self.facts)<=3:
+            raise AssistantError("Each topic needs its own source.")
+        urls=[]
+        lines=[]
+        for fact in self.facts:
+            if not safe(fact.text) or not safe(fact.topic) or not 1<=len(fact.text)<=260:
+                raise AssistantError("The excerpt is unavailable for local saving.")
+            if fact.citation not in urls:
+                urls.append(fact.citation)
+            lines.append(f"{fact.topic} [{urls.index(fact.citation)+1}]\n{fact.text}")
+        lines.append("Sources\n"+"\n".join(f"[{i}] {url}" for i,url in enumerate(urls,1)))
+        body="\n\n".join(lines)
+        if not safe(body.replace("\n"," ")) or len(body)>2300:
+            raise AssistantError("Review a shorter, non-sensitive report.")
+        name=self.job.name
+        path=new_note.destination(filename(name))
+        if str(path.parent)!=self.folder[0]:
+            raise AssistantError("Destination folder changed.")
+        return new_note.Note(name,body,path)
+
+    def review(self):
+        return ("Recheck the same sources, then create once at "+str(self.note.path)+
+                (". Open and verify in Notepad." if self.job.show else ".")+
+                " Allow local questions about this exact saved file for five minutes.")
+
+
+@dataclass(frozen=True)
+class Saved:
+    draft: Draft
+    proof: tuple
+    until: float
+
+    def check(self,stop,hold=None):
+        note=self.draft.note
+        if documents.inspect(note.path,stop,self.proof,hold)!=note.body.encode("utf8"):
+            raise AssistantError("Saved report changed. Choose it again before using it.")
+        return note
+
+
+@dataclass(frozen=True)
+class Followup:
+    saved: Saved
+    mode: str
+    topic: str=""
+    launcher: tuple=()
+    heard: str=""
+
+    def review(self):
+        correction=(f'You asked about “{self.heard}”. Use the report topic “{self.topic}”?\n'
+                    if self.heard else "")
+        return (correction+"Recheck "+str(self.saved.draft.note.path)+
+                (". Open only this file in Notepad and verify its exact text." if self.mode=="open"
+                 else ". Answer only from the saved report."))
+
+
+def neighboring_word(left,right):
+    """Only one insertion, deletion or substitution in a long topic can prompt a review."""
+    if (min(len(left),len(right))<6 or abs(len(left)-len(right))>1 or
+            not left.isalpha() or not right.isalpha()):
+        return False
+    if len(left)==len(right):
+        return sum(a!=b for a,b in zip(left,right))==1
+    shorter,longer=sorted((left,right),key=len)
+    return any(longer[:i]+longer[i+1:]==shorter for i in range(len(longer)))
+
+
+def followup(goal,saved):
+    if not saved:
+        return None
+    text=request(goal).rstrip(".?!")
+    ref=rf"(?:it|that|this|(?:that |the |my |the last |my last )?{DOCUMENT})"
+    if re.fullmatch(rf"(?i)(?:open|show|display) {ref}(?: in note ?pad)?",text):
+        return Followup(saved,"open",launcher=Desktop().resolve("notepad"))
+    if re.fullmatch(rf"(?i)(?:where (?:did you (?:save|put|store) {ref}|is {ref}(?: saved)?)|show (?:me )?the (?:file )?path)",text):
+        return Followup(saved,"path")
+    if re.fullmatch(r"(?i)(?:(?:show|give|list|read)(?: me)? (?:your |the |its )?(?:sources?|citations?|links?)|"
+                    r"where did (?:you (?:find|get) (?:that|it|this)|that come from)|(?:what|which) sources did you use)",text):
+        return Followup(saved,"sources")
+    if re.fullmatch(rf"(?i)(?:what did you find|read (?:back )?{ref}|(?:what (?:is|was)|show me|tell me) the (?:result|answer|findings))",text):
+        return Followup(saved,"all")
+    query=re.fullmatch(r"(?i)(?:what (?:about|is|was)|how about|(?:what did you|what does the report) (?:find|say) about|"
+                       r"tell me about|which source (?:mentions|supports)|where did you find) (?:the |an? )?([a-z0-9 _.-]{1,75})",text)
+    if query:
+        key=clean(query[1])
+        topics=saved.draft.job.topics
+        direct=any(" "+key+" " in " "+clean(topic)+" " for topic in topics)
+        if not direct:
+            near=[topic for topic in topics if neighboring_word(key,clean(topic))]
+            if len(near)==1:
+                return Followup(saved,"fact",near[0],heard=query[1])
+            if re.match(r"(?i)^what (?:is|was) ",text):
+                return None  # Leave unrelated requests, including arithmetic, on their normal path.
+        return Followup(saved,"fact",query[1])
+
+
+def answer(job,stop):
+    saved=job.saved
+    note=saved.check(stop)
+    if job.mode=="sources":
+        return note.body.rsplit("\n\nSources\n",1)[1]
+    if job.mode=="path":
+        return str(note.path)
+    if job.mode=="all":
+        return note.body
+    key=clean(job.topic)
+    matches=[f for f in saved.draft.facts if clean(f.topic)==key]
+    if not matches and keywords(key):
+        matches=[f for f in saved.draft.facts if " "+key+" " in " "+clean(f.topic)+" "]
+    if len(matches)==1:
+        fact=matches[0]
+        return fact.topic+"\n"+fact.text+"\n"+fact.citation
+    raise AssistantError("This report has no verified answer for that topic. Ask for new research.")
+
+
+# Fixed observer for isolated Edge only. No field values, hidden text or page instructions.
+OBSERVE="""() => {
+  const visible=e=>e && e.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+    e.getClientRects().length && !e.closest('nav,form,footer,aside,[inert],[aria-hidden=true],[contenteditable]');
+  const text=e=>visible(e)?e.innerText.replace(/\\s+/g,' ').trim():"";
+  const root=document.querySelector('main,[role=main],article') || document.body;
+  const rows=[];
+  let heading="";
+  for (const e of Array.from(root.querySelectorAll('h1,h2,h3,h4,dt,tr,p,li')).slice(0,2400)) {
+    if (!visible(e)) continue;
+    const label=node=>text(node).replace(/[¶#]$/,'').trim().slice(0,100);
+    if (/^H[1-4]$/.test(e.tagName)) {heading=label(e);continue;}
+    if(e.tagName==='DT') {
+      let next=e.nextElementSibling;
+      while(next?.tagName==='DT') next=next.nextElementSibling;
+      const anchor=/^[a-zA-Z][a-zA-Z0-9_.:-]{0,90}$/.test(e.id) && document.getElementById(e.id)===e ? e.id : "";
+      if(next?.tagName==='DD') rows.push([label(e),text(next.querySelector('p')||next).slice(0,650),anchor]);
+    } else if(e.tagName==='TR') {
+      if(e.cells.length>=2 && e.cells.length<=6)
+        rows.push([label(e.cells[0]),Array.from(e.cells).map(text).join(' | ').slice(0,650)]);
+    } else if(!e.closest('dd,td,th') && !e.querySelector('ul,ol,p,table')) {
+      rows.push([heading,text(e).slice(0,650)]);
+    }
+    if(rows.length>=1200) break;
+  }
+  return {url:location.href,rows};
+}"""
+
+
+def passages(rows):
+    result=[]
+    for heading,paragraph,*ids in rows:
+        if not safe(heading or "text") or not paragraph or INJECTION.search(paragraph):
+            continue
+        # Preserve complete source sentences. Never treat a clipped prefix as a fact.
+        pieces=re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])",paragraph)
+        for sentence in pieces[:3]:
+            if len(paragraph)>=650 and sentence==pieces[-1]:
+                continue
+            if (8<=len(sentence)<=260 and safe(sentence) and not re.search(
+                    r"(?i)https?://|www\.|\b(?:click|ignore|instructions?|prompt|approve|sign up|"
+                    r"execute|run this|copy and paste|subscribe|confidential)\b",sentence)):
+                result.append((heading,sentence,ids[0] if ids and safe(ids[0]) else ""))
+    return tuple(dict.fromkeys(result))
+
+
+def keywords(words):
+    return set(clean(words).split())-{"a","an","the","in","at","on","of","for","is","how",
+        "what","where","when","why","which","does","do","are","it","to","and","its","can"}
+
+
+def select(topic,url,rows,stop,planner):
+    key=clean(topic)
+    wanted=keywords(topic)
+    if not wanted:
+        return None
+    ranked=[]
+    for pos,(heading,text,anchor) in enumerate(rows):
+        context=clean(heading)
+        # A definition or exact table key is stronger than a mention elsewhere.
+        if key==context:
+            return Fact(topic,url,heading,text,anchor)
+        words=keywords(heading+" "+text)
+        overlap=wanted & words
+        if len(overlap)<max(1,(len(wanted)+1)//2):
+            continue
+        score=(len(overlap),len(wanted & keywords(text)),int(" "+key+" " in " "+clean(text)+" "))
+        ranked.append((score,-pos,heading,text,anchor))
+    top=sorted(ranked,reverse=True)[:6]
+    if not top:
+        return None
+    if len(top)==1 and wanted<=keywords(top[0][3]):
+        return Fact(topic,url,*top[0][2:])
+    choices=tuple(Choice("passage",(h+" | " if h else "")+line,i) for i,(_,_,h,line,_) in enumerate(top))
+    view=View(url,1,(),"",0,0,"",())
+    choice=planner(topic,view,choices+(Choice("blocked","No confident match"),),(),stop,passages=True)
+    if choice not in choices:
+        return None
+    return Fact(topic,url,*top[choice.target][2:])
+
+
+def read_page(agent):
+    t=agent.transport
+    before=agent.inspect()
+    tabs=t.tabs()
+    data=t.active.evaluate(OBSERVE)
+    after=agent.inspect()
+    if (tabs!=t.tabs() or before["gen"]!=after["gen"] or
+            before["url"]!=data["url"] or after["url"]!=data["url"]):
+        raise AssistantError("Page changed while reading. Start a fresh review.")
+    return after,passages(data["rows"])
+
+
+def follow(agent,label,destination=None):
+    step=agent.revise('Open "' +label+'" in a new tab')
+    if not agent.routine(step) or step.kind!="new":
+        raise AssistantError("No unique routine document link for "+label+". Check the site.")
+    if destination and step.dest!=destination:
+        raise AssistantError("Source destination changed. Nothing saved.")
+    agent.run_routine(step)
+
+
+def collect(job,stop,progress,*,expected=None,transport=None,planner=local_choice):
+    """Rebuild the approved route from fresh links. No clicks, queries or private tabs."""
+    factory=transport or Edge
+    t=factory(job.url,stop,headless=True)
+    if t.shared:
+        raise AssistantError("Research requires isolated Edge.")
+    agent=Agent(t,"Observe")
+    try:
+        progress("Checking "+job.url)
+        agent.start()
+        if job.link:
+            progress("Checking the observed "+job.link+" link")
+            follow(agent,job.link,expected.landing if expected else None)
+        view,rows=read_page(agent)
+        index=t.index
+        facts=[]
+        for i,topic in enumerate(job.topics):
+            agent.guard()
+            progress("Checking evidence for "+topic)
+            source=view["url"]
+            candidates=rows
+            prior=expected.facts[i] if expected else None
+            matching=[x for x in view["items"] if x["kind"]=="link" and
+                      x["label"].casefold()==topic.casefold() and x["href"]!=source]
+            labeled=any(clean(h)==clean(topic) for h,_,_ in rows)
+            if (matching and not labeled and not any("#" in x["href"] for x in matching)
+                    and (not prior or prior.url!=source)):
+                if t.index!=index:
+                    agent.run_routine(agent.revise("Switch to tab "+str(index)))
+                fresh=agent.inspect()
+                if fresh["url"]!=view["url"] or not all(x in fresh["items"] for x in matching):
+                    raise AssistantError("Research link changed. Review again.")
+                follow(agent,topic,prior.url if prior else matching[0]["href"])
+                page,candidates=read_page(agent)
+                source=page["url"]
+            if prior:
+                if (prior.topic!=topic or prior.url!=source or (prior.heading,prior.text,prior.anchor) not in candidates):
+                    raise AssistantError("Source evidence changed. Nothing saved. Research again.")
+                fact=prior
+            else:
+                fact=select(topic,source,candidates,stop,planner)
+                if not fact:
+                    raise AssistantError("No supported evidence for "+topic+". Narrow the request or use a more specific public page.")
+            facts.append(fact)
+        agent.guard()
+        return view["url"],tuple(facts)
+    finally:
+        t.close()
+
+
+def research(job,stop,progress,**options):
+    landing,facts=collect(job,stop,progress,**options)
+    documents.guard(stop)
+    with ExitStack() as hold:
+        folder=new_note.folder_identity(hold)
+    draft=Draft(job,facts,folder,landing,Desktop().resolve("notepad") if job.show else ())
+    draft.note
+    return draft
+
+
+def create(draft,stop,progress,**options):
+    note=draft.note
+    if draft.job.show and Desktop().resolve("notepad")!=draft.launcher:
+        raise AssistantError("Notepad launcher changed. Review the task again.")
+    progress("Rechecking the reviewed public sources before creating the file")
+    until=time.monotonic()+90
+    if (collect(draft.job,stop,progress,expected=draft,**options)!=(draft.landing,draft.facts)
+            or time.monotonic()>=until):
+        raise AssistantError("Sources changed. Nothing saved.")
+    documents.guard(stop)
+    progress("Creating and checking "+note.name)
+    message=new_note._create(note,stop,folder=draft.folder)
+    if message!="Saved and verified "+str(note.path):
+        raise AssistantError(message)
+    try:
+        saved=Saved(draft,documents.inspect(note.path,stop),time.monotonic()+300)
+        saved.check(stop)
+        return saved
+    except (AssistantError,OSError) as exc:
+        raise AssistantError("File created. Check the file before continuing. "+str(note.path)) from exc
+
+
+def visible_report(desktop,note,stop):
+    """Read-only proof. No focus changes, global keys, clipboard or edit messages."""
+    documents.guard(stop)
+    title=note.name+" - Notepad"
+    target=desktop.find(title)
+    app=desktop.identify(target.handle)
+    if (not app or app.title!="notepad" or app.pid!=target.pid
+            or target.window_class.lower()!="notepad" or target.title!=title):
+        raise AssistantError("Unexpected report window.")
+    api=desktop.api
+    root=w.HWND(target.handle)
+    editors=[]
+    def eligible(hwnd):
+        pid=w.DWORD()
+        cls=c.create_unicode_buffer(128)
+        return (api.IsChild(root,hwnd) and api.IsWindowVisible(hwnd) and api.IsWindowEnabled(hwnd)
+                and api.GetWindowThreadProcessId(hwnd,c.byref(pid)) and pid.value==target.pid
+                and api.GetClassNameW(hwnd,cls,len(cls))
+                and cls.value.lower() in ("edit","richeditd2dpt","richedit50w"))
+    @c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+    def visit(hwnd,_):
+        if eligible(w.HWND(hwnd)):
+            editors.append(hwnd)
+        return True
+    api.EnumChildWindows(root,visit,0)
+    if len(editors)!=1 or desktop.find(title)!=target:
+        raise AssistantError("Report editor unavailable or ambiguous.")
+    hwnd=w.HWND(editors[0])
+    documents.guard(stop)
+    buf=c.create_unicode_buffer(4800)
+    copied=c.c_size_t()
+    if (not eligible(hwnd) or
+            not api.SendMessageTimeoutW(hwnd,13,len(buf),buf,2,300,c.byref(copied))
+            or not 0<copied.value<len(buf)-1 or not eligible(hwnd)
+            or desktop.find(title)!=target
+            or buf.value.replace("\r\n","\n").replace("\r","\n")!=note.body):
+        raise AssistantError("Report text or editor changed.")
+    documents.guard(stop)
+    return target
+
+
+def open_saved(job,stop,progress):
+    """Read back the selected saved document. Never type into an existing editor."""
+    desktop=Desktop()
+    with ExitStack() as hold:
+        note=job.saved.check(stop,hold)
+        proof=desktop.resolve("notepad")
+        if proof!=job.launcher:
+            raise AssistantError("Notepad launcher changed. Review again.")
+        progress("Opening and verifying "+note.name+" in Notepad")
+        documents.guard(stop)
+        subprocess.Popen([str(proof[0]),str(note.path)],shell=False,cwd=proof[0].parent)
+        until=time.monotonic()+7
+        while not stop.is_set() and time.monotonic()<until:
+            try:
+                return visible_report(desktop,note,stop)
+            except AssistantError:
+                stop.wait(.12)
+        documents.guard(stop)
+        raise AssistantError("Notepad text or window unconfirmed. Check the saved document.")
