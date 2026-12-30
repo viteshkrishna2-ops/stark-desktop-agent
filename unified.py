@@ -11,6 +11,7 @@ from tkinter import ttk
 
 import document_read as documents
 import research
+import desktop_control
 from discovery import Search
 from command_language import direct_launch, request, spoken_draft
 from note_draft import Draft, Excerpt, parse_draft, run as run_draft
@@ -447,7 +448,7 @@ class Launcher:
             if not follow and ASK_RESULT.fullmatch(raw.strip()):
                 self.status.set(goal)
                 return
-            study=follow or research.parse(goal)
+            study=follow or desktop_control.plan(goal) or research.parse(goal)
         except AssistantError as exc:
             self.status.set(str(exc))
             return
@@ -456,6 +457,14 @@ class Launcher:
         if study:
             self.evidence=None
             self.dialogue.set_goal(goal)
+            if isinstance(study,desktop_control.Task):
+                self.pending=study
+                self.note_deadline=time.monotonic()+90
+                self.status.set("Check the exact windows and actions before granting control.")
+                self.show_report(study.review())
+                self.run_button.configure(text="Control reviewed windows")
+                self.run_button.pack(side="left",pady=(8,0))
+                return
             self.review_research(study)
             if (isinstance(follow,research.Followup) and follow.mode!="open" and
                     not follow.heard and time.monotonic()<follow.saved.until):
@@ -713,8 +722,48 @@ class Launcher:
         self.worker=threading.Thread(target=work,daemon=not isinstance(job,research.Draft))
         self.worker.start()
 
+    def control_windows(self,task):
+        import ctypes as c
+        from ctypes import wintypes as w
+        if self.cancel.is_set() or self.goal.get().strip()!=task.goal.strip():
+            self.stop()
+            return
+        try:
+            user=c.windll.user32
+            user.GetAncestor.restype=w.HWND
+            owner=user.GetAncestor(w.HWND(self.root.winfo_id()),2)
+            if not owner or desktop_control.foreground()!=owner:
+                raise AssistantError("Bring Stark to the foreground and review again.")
+            stamp=desktop_control.last_input()
+        except AssistantError as exc:
+            self.status.set(str(exc))
+            return
+        self.reset_task()
+        self.cancel=token=threading.Event()
+        self.dialogue.started()
+        self.entry.configure(state="disabled")
+        self.root.attributes("-topmost",False)
+        self.status.set("Watching the approved windows. Input or Ctrl+Shift+K stops control.")
+        def progress(text):
+            self.events.put((token,{"message":text}))
+        def execute():
+            try:
+                result=desktop_control.run(task,owner,stamp,token,progress)
+            except Exception as exc:
+                result=str(exc) if isinstance(exc,AssistantError) else "Paused. Inspect the last action before retrying."
+            self.events.put((token,{"message":result,"final":True}))
+        self.worker=threading.Thread(target=execute,daemon=False)
+        self.worker.start()
+
     def start_run(self):
         proposal = self.pending
+        if isinstance(proposal,desktop_control.Task):
+            if time.monotonic()>=self.note_deadline:
+                self.reset_task()
+                self.status.set("Window review expired. Plan again.")
+                return
+            self.control_windows(proposal)
+            return
         is_research=isinstance(proposal,(Search,research.Request,research.Draft,research.Followup))
         if (is_research or isinstance(proposal,(documents.Source,Draft,Excerpt,Note,ReadNote))) and time.monotonic()>=self.note_deadline:
             self.reset_task()

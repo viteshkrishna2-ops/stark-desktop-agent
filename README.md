@@ -410,6 +410,54 @@ Say **Now find community there** to review a fresh search using the same
 starting URL and link. **What was the result?** recalls the last matched
 excerpt in this launcher session without revisiting the site.
 
+## Control open native windows
+
+Use the same Stark shortcut and **Plan** or **Speak and run**. On a fresh
+source checkout run `build-control.cmd` once on 64-bit Windows with .NET
+Framework and the Windows Runtime metadata installed. No cloud model or
+account is needed. Keep each target restored and use its exact window title
+and visible English labels. Try these with the corresponding apps open.
+
+- **In Character Map, check Advanced view then verify Search for then uncheck Advanced view**
+- **In System Information, select Display under Components then collapse Components**
+- Combine them with **then in System Information, ...** for one reviewed task.
+
+Review each title, executable, process ID, label and text value, then choose
+**Control reviewed windows**. Only grant access in trusted, non-sensitive
+apps. One approval covers up to ten requested steps in three named windows.
+Approval expires after 90 seconds. Execution has a separate 90-second cap.
+There is no control between tasks. The overlay steps back while the target
+is active. Press **Ctrl+Shift+J** to bring Stark back and see the outcome.
+**What was the result?** recalls a fully verified run.
+
+Each step observes the foreground window using Windows UI Automation.
+Stark skips satisfied goals, checks for delayed controls and rechecks a
+changed target before acting. It can select a tab or list item, check or
+uncheck a box, expand or collapse a tree item, focus a field, or fill a
+blank field with a short quoted value. **Check Include totals on the Reports
+tab** opens that tab only if needed. **Select Display under Components**
+restricts selection to the named branch. **Type "North" into Filter** uses
+targeted character input for supported native edits and an accessibility
+value operation otherwise. **Click Next then verify Details ready** requires
+a navigation button and a new accessibility label. If a verification label
+is missing, Stark can read the approved window's client image in memory
+using local Windows OCR. OCR cannot authorize clicks. No screenshot is saved.
+
+Move the mouse, press a key or change focus to take over. **Ctrl+Shift+K**
+requests Stop. Check for partial changes, including partial text. Stark
+does not retry an uncertain write or undo a completed action. A missing
+control, changed title, modal dialog or Windows focus denial can end a task.
+Use the existing Browser flow for websites. Leave account actions, sending,
+submission, payment and sensitive changes to manual review. An unfamiliar
+app may give even an ordinary control unexpected effects. This feature
+does not understand arbitrary goals, draw on canvases or bypass exclusive
+full-screen, elevated or protected windows.
+
+On an idle desktop run `check-control.cmd` to build and test two disposable
+native windows. This opt-in check activates Stark, uses a normal full-screen
+window and moves the pointer slightly to test takeover. It requires local
+English OCR support.
+
 ## Calculator follow-ups
 
 Say **Calculator 2 into 2**, then use **Speak and run** again and say

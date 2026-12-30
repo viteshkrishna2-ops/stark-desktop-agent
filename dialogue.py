@@ -48,5 +48,7 @@ class Dialogue:
 
     def finished(self, message):
         # Only explicit observed results may be answered conversationally.
-        if message.startswith(("Verified Notepad draft:\n","Saved and verified ","Calculator result verified:","Page match from https://")) or re.fullmatch(r"\d+/\d+ verified\. No further actions\.",message):
+        control=re.fullmatch(r"([1-9]|10)/\1 verified in (?:1 window|[23] windows)\. "
+                             r"(?:changed|already|visible|ocr)(?:, (?:changed|already|visible|ocr))*\.",message)
+        if control or message.startswith(("Verified Notepad draft:\n","Saved and verified ","Calculator result verified:","Page match from https://")) or re.fullmatch(r"\d+/\d+ verified\. No further actions\.",message):
             self.result=message

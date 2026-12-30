@@ -7,11 +7,43 @@ import tkinter as tk
 from overlay_keys import Hotkeys, attach
 
 
+def hwnd(widget):
+    user = c.windll.user32
+    user.GetAncestor.restype = w.HWND
+    return user.GetAncestor(w.HWND(widget.winfo_id()),2)
+
+
+def activate(widget):
+    """Opt-in test only. Activate our own fixture if it is unobstructed."""
+    user = c.windll.user32
+    user.GetForegroundWindow.restype = w.HWND
+    if user.GetForegroundWindow()==hwnd(widget):
+        return
+    old=w.POINT()
+    user.WindowFromPoint.restype=w.HWND
+    if not user.GetCursorPos(c.byref(old)) or any(user.GetAsyncKeyState(k)&0x8000 for k in (1,2,4,16,17,18)):
+        raise RuntimeError("Input busy")
+    pos=w.POINT(widget.winfo_rootx()+30,widget.winfo_rooty()+30)
+    def owns():
+        return user.GetAncestor(w.HWND(user.WindowFromPoint(pos)),2)==hwnd(widget)
+    if not owns():
+        raise RuntimeError("Fixture obscured")
+    try:
+        if not user.SetCursorPos(pos.x,pos.y) or not owns():
+            raise RuntimeError("No fixture click")
+        current=w.POINT()
+        if not user.GetCursorPos(c.byref(current)) or (current.x,current.y)!=(pos.x,pos.y):
+            raise RuntimeError("Pointer moved")
+        user.mouse_event(6,0,0,0,0)
+    finally:
+        current=w.POINT()
+        if user.GetCursorPos(c.byref(current)) and (current.x,current.y)==(pos.x,pos.y):
+            user.SetCursorPos(old.x,old.y)
+
+
 def check(launcher):
     user = c.windll.user32
-    user.GetAncestor.restype = user.GetForegroundWindow.restype = w.HWND
-    def hwnd(widget):
-        return user.GetAncestor(w.HWND(widget.winfo_id()),2)
+    user.GetForegroundWindow.restype = w.HWND
 
     class Keyboard(c.Structure):
         _fields_=[("vk",w.WORD),("scan",w.WORD),("flags",w.DWORD),
@@ -22,30 +54,6 @@ def check(launcher):
 
     class Input(c.Structure):
         _fields_=[("kind",w.DWORD),("data",Payload)]
-
-    def activate(widget):
-        if user.GetForegroundWindow()==hwnd(widget):
-            return
-        old=w.POINT()
-        user.WindowFromPoint.restype=w.HWND
-        if not user.GetCursorPos(c.byref(old)) or any(user.GetAsyncKeyState(k)&0x8000 for k in (1,2,4,16,17,18)):
-            raise RuntimeError("Input busy")
-        pos=w.POINT(widget.winfo_rootx()+30,widget.winfo_rooty()+30)
-        def owns():
-            return user.GetAncestor(w.HWND(user.WindowFromPoint(pos)),2)==hwnd(widget)
-        if not owns():
-            raise RuntimeError("Fixture obscured")
-        try:
-            if not user.SetCursorPos(pos.x,pos.y) or not owns():
-                raise RuntimeError("No fixture click")
-            current=w.POINT()
-            if not user.GetCursorPos(c.byref(current)) or (current.x,current.y)!=(pos.x,pos.y):
-                raise RuntimeError("Pointer moved")
-            user.mouse_event(6,0,0,0,0)
-        finally:
-            current=w.POINT()
-            if user.GetCursorPos(c.byref(current)) and (current.x,current.y)==(pos.x,pos.y):
-                user.SetCursorPos(old.x,old.y)
 
     def chord(widget,key):
         codes=[17,16,ord(key)]
