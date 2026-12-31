@@ -3,7 +3,9 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import threading
 import time
+from concurrent.futures import Future
 from functools import lru_cache
 
 
@@ -38,7 +40,27 @@ def whisper_model(path):
     if not all((root / name).is_file() for name in required):
         raise RuntimeError("Local Whisper model is incomplete; check config.json, model.bin and tokenizer.json.")
     from faster_whisper import WhisperModel
-    return WhisperModel(path, device="cpu", compute_type="int8", local_files_only=True)
+    # Short commands on the Windows reference machine were slower with more
+    # threads. Keep the beam and segment confidence thresholds unchanged.
+    threads=min(3,max(1,(os.cpu_count() or 2)-1))
+    return WhisperModel(path, device="cpu", cpu_threads=threads, compute_type="int8", local_files_only=True)
+
+
+_load_lock=threading.Lock()
+
+
+def load_while_recording(path, cancel):
+    """Overlap the first local model load with speech, never open an audio device here."""
+    pending=Future()
+    def load():
+        try:
+            # A cancelled recording may still have a model load in flight.
+            with _load_lock:
+                pending.set_result(None if cancel.is_set() else whisper_model(path))
+        except Exception as exc:
+            pending.set_exception(exc)
+    threading.Thread(target=load,daemon=True).start()
+    return pending
 
 
 def configured_model():
@@ -92,6 +114,25 @@ def recognize_samples(model, samples, cancel, language):
     return "" if cancel.is_set() else " ".join(words)
 
 
+def wait_for(future,cancel):
+    while not future.done():
+        if cancel.wait(.025):
+            return None
+    return None if cancel.is_set() else future.result()
+
+
+def preview_silence(model,samples,language,cancel):
+    """Decode once during the quiet tail. The listener alone may accept it."""
+    future=Future()
+    def decode():
+        try:
+            future.set_result(recognize_samples(model,samples,cancel,language))
+        except Exception as exc:
+            future.set_exception(exc)
+    threading.Thread(target=decode,daemon=True).start()
+    return future
+
+
 def transcribe(finish, cancel, seconds, on_decode=None):
     if cancel.is_set():
         return ""
@@ -107,6 +148,10 @@ def transcribe(finish, cancel, seconds, on_decode=None):
         return ""
     blocks = []
     gate = SpeechEnd()
+    pending=None
+    preview=None
+    discard=threading.Event()
+    ended=False
     with sd.InputStream(samplerate=16000, channels=1, dtype="float32", blocksize=800) as stream:
         until = time.monotonic() + seconds
         while not cancel.is_set() and not finish.is_set() and time.monotonic() < until:
@@ -114,21 +159,46 @@ def transcribe(finish, cancel, seconds, on_decode=None):
             if overflow:
                 raise RuntimeError("Audio dropped. Please repeat your task.")
             blocks.append(data.copy())
-            if gate.feed(float(np.sqrt(np.mean(data ** 2)))):
+            rms=float(np.sqrt(np.mean(data ** 2)))
+            ended=gate.feed(rms)
+            if gate.started and pending is None and not cancel.is_set():
+                pending=load_while_recording(path,cancel)
+            # Keep the full 1.2s end-of-speech guard. Even one non-silent block
+            # invalidates the prediction. Never use it for a manual early finish.
+            quiet=rms<.0007 and gate.quiet>0
+            if preview is not None and not quiet:
+                discard.set()
+            if (preview is None and gate.quiet==10 and gate.started and quiet
+                    and pending is not None and pending.done() and not cancel.is_set()):
+                tail=(SpeechEnd.END_BLOCKS-gate.quiet)*800
+                samples=np.pad(np.concatenate(blocks).reshape(-1),(0,tail))
+                preview=preview_silence(pending.result(),samples,language,discard)
+            if ended:
                 break
     if cancel.is_set() or not gate.started or len(blocks) < 5:
+        discard.set()
         return ""
     if not finish.is_set() and gate.quiet < 6:
+        discard.set()
         raise RuntimeError("Speech reached the time limit. Try a shorter task.")
     if on_decode is not None:
         on_decode()
-    return recognize_samples(
-        whisper_model(path), np.concatenate(blocks).reshape(-1), cancel, language
-    )
+    if preview is not None:
+        if ended and not discard.is_set():
+            try:
+                return wait_for(preview,cancel) or ""
+            finally:
+                discard.set()
+        discard.set()
+    model=wait_for(pending,cancel)
+    if model is None:
+        return ""
+    return recognize_samples(model, np.concatenate(blocks).reshape(-1), cancel, language)
 
 
 class SpeechEnd:
     """50 ms blocks. Whisper VAD still validates speech before transcription."""
+    END_BLOCKS=24
     def __init__(self):
         self.floor = .001
         self.active = self.quiet = 0
@@ -144,4 +214,4 @@ class SpeechEnd:
                 self.floor = .9 * self.floor + .1 * rms
             self.active = 0
             self.quiet += 1
-        return self.started and self.quiet >= 24
+        return self.started and self.quiet >= self.END_BLOCKS

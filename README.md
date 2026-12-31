@@ -410,6 +410,49 @@ Say **Now find community there** to review a fresh search using the same
 starting URL and link. **What was the result?** recalls the last matched
 excerpt in this launcher session without revisiting the site.
 
+## Desktop goals
+
+With the app already open, describe the result in **Speak and run** or type it
+and press Enter. Use the exact window title. Examples for two Windows utilities
+are below.
+
+- **Could you show me my sound devices in System Information?**
+- **Take me to the network adapter in System Information.**
+- **Where can I see my disk drives in System Information?**
+- **In System Information, show me the graphics hardware then get Character Map ready for a symbol search.**
+
+Check the titles, processes, desired outcomes and permitted changes. Choose
+**Control reviewed windows** to grant one task. Only then does Stark inspect
+the controls in each approved window. It chooses one matching control at a
+time, checks its identity again, verifies the resulting state and looks at
+the updated window before continuing. The result lists verified steps.
+Use **Ctrl+Shift+J** to return or ask **What was the result?**
+
+The local planner matches English labels, a small set of synonyms and
+category relationships. It can navigate tabs and trees, reveal or hide
+supported display options, focus a search field or prepare a quoted value
+in a blank filter. For example, **Show me the report totals in Viewer**
+can find the Reports tab and Include totals checkbox when those controls
+exist. **Prepare the filter with "North" on the Reports tab in Viewer**
+verifies the field value. Apps may filter immediately. Stark doesn't press
+Enter, submit a form, or certify the contents of resulting rows. A request
+for a device opens its selected view. It doesn't extract device data.
+
+Use up to three goals linked by **then**. One review covers at most five
+steps per goal and ten overall. A missing or ambiguous control, denied
+focus, user input or Stop ends the task. Review partial changes before
+trying again. Screens without usable Windows accessibility labels need
+manual control. The explicit commands below remain available.
+
+### Local speech timing
+
+After speech begins, Stark can load the configured local Whisper model
+while recording. During a quiet tail it can start one provisional decode.
+It still waits for the full end-of-speech check. Resumed speech discards
+the preview and the full recording is decoded. Stop discards the result.
+The model, four-beam search, voice activity filter and confidence checks
+remain local. Speed depends on available CPU and memory.
+
 ## Control open native windows
 
 Use the same Stark shortcut and **Plan** or **Speak and run**. On a fresh

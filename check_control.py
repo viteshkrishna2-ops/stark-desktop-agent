@@ -96,6 +96,15 @@ def check():
     try:
         one=launch("One","full")
         a="In "+one.title+", "
+        result,_=run("Show me the report totals in "+one.title,"tab Reports")
+        assert "check Include totals" in result and app.dialogue.resolve("What was the result?")==result
+        run("Hide report totals in "+one.title,"uncheck Include totals",spoken=True)
+        result,_=run("Where can I see the Arctic murres on the Expeditions tab in "+one.title,
+                     "expand Arctic / select Murres")
+        assert "tab Expeditions" in result
+        run(a+"expand Coast then expand Bay","2/2 verified")
+        run("Show me puffins in "+one.title,"Several controls")
+        run("Show me the overview in "+one.title,"tab Overview")
         result,_=run(a+'select Reports then check Include totals then verify Totals shown then '
             'type "Sample" into Filter then click Next then verify Details ready then verify Local preview',
             "7/7 verified")
@@ -106,15 +115,19 @@ def check():
         run(a+"click Next then verify Details ready","needs a new")
         blocked=a+"verify Absent label then uncheck Include totals"
         run(blocked,"0/2 verified")
-        _,elapsed=run(blocked,"Stopped",app.stop)
+        interrupted=a+"show me the absent label then hide report totals"
+        _,elapsed=run(interrupted,"Stopped",app.stop)
         assert elapsed<1
-        run(blocked,"input",move)
+        run(interrupted,"input",move)
         two=launch("Two")
         b="in "+two.title+", "
+        run('Prepare the filter with "North" on the Reports tab in '+two.title,"fill Filter")
+        run('Prepare the filter with "South" on the Reports tab in '+two.title,"Only an empty")
+        run(b+"select Overview","changed")
         run(a+"check Include totals then "+b+"check Include totals on the Reports tab then "
             "verify Totals shown then "+a+"uncheck Include totals","already, changed, visible, changed",spoken=True)
         run(b+"check Include totals on the Reports tab","already")
-        run(blocked,"Paused",lambda:user.PostMessageW(w.HWND(one.hwnd),0x8001,0,0))
+        run(interrupted,"Paused",lambda:user.PostMessageW(w.HWND(one.hwnd),0x8001,0,0))
         assert user.IsIconic(w.HWND(one.hwnd))
         user.ShowWindow(w.HWND(one.hwnd),9)
         wait(root,lambda:not user.IsIconic(w.HWND(one.hwnd)))

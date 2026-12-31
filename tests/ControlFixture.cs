@@ -22,6 +22,13 @@ class ControlFixture : Form {
         tabs.TabPages.Add("Overview");
         var report=new TabPage("Reports") { BackColor=Color.White };
         tabs.TabPages.Add(report);
+        var trips=new TabPage("Expeditions");
+        var tree=new TreeView {Dock=DockStyle.Fill, HideSelection=false};
+        tree.Nodes.Add("Arctic").Nodes.Add("Murres");
+        tree.Nodes.Add("Coast").Nodes.Add("Puffins");
+        tree.Nodes.Add("Bay").Nodes.Add("Puffins");
+        trips.Controls.Add(tree);
+        tabs.TabPages.Add(trips);
         var check=new CheckBox { Text="Include totals",AutoSize=true,Location=new Point(30,30) };
         var totals=new Label {Text="Totals shown",AutoSize=true,Visible=false,Location=new Point(30,80)};
         var edit=new TextBox { AccessibleName="Filter",Location=new Point(40,130),Width=180 };

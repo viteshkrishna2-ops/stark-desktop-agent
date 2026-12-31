@@ -15,7 +15,7 @@ using Windows.Storage.Streams;
 
 // One process per reviewed task. The parent can interrupt a stalled provider
 // without blocking the UI. The input stamp is checked again before each action.
-class ControlUI {
+partial class ControlUI {
     #pragma warning disable 0649 // JSON fields are assigned by JavaScriptSerializer.
     public class Target {
         public long hwnd, birth;
@@ -23,7 +23,12 @@ class ControlUI {
         public string image, title;
         public IntPtr Handle { get { return new IntPtr(hwnd); } }
     }
-    public class Step { public int target; public string verb,label,value,tab,branch; }
+    public class Step {
+        public int target;
+        public string verb,label,value,tab,branch;
+        internal ControlType role;
+        internal string pinned;
+    }
     public class TaskSpec { public Target[] windows; public Step[] steps; public long owner; public uint stamp; }
     #pragma warning restore 0649
     class Pause : Exception { public Pause(string message):base(message) {} }
@@ -103,8 +108,8 @@ class ControlUI {
     static bool Matches(string s,string label) {
         return String.Equals(Label(s),Label(label),StringComparison.OrdinalIgnoreCase);
     }
-    static bool Supports(ControlType type,string verb) {
-        switch(verb) {
+    static bool Supports(ControlType type,Step s) {
+        switch(s.verb) {
             case "check": case "uncheck":return type==ControlType.CheckBox;
             case "expand": case "collapse":return type==ControlType.TreeItem;
             case "select":return type==ControlType.TabItem || type==ControlType.TreeItem ||
@@ -112,7 +117,8 @@ class ControlUI {
             case "click":return type==ControlType.Button;
             case "type":case "fill":return type==ControlType.Edit;
             case "tab":return type==ControlType.TabItem;
-            case "focus":return type==ControlType.Edit || type==ControlType.List || type==ControlType.Tree;
+            case "focus":return type==ControlType.Edit || type==ControlType.List || type==ControlType.Tree ||
+                (type==ControlType.Document && s.role==type && s.pinned!=null && SearchField(s.label));
             case "verify":return type!=ControlType.Edit && type!=ControlType.Document;
             default:return false;
         }
@@ -143,12 +149,14 @@ class ControlUI {
             Guard();
             var info=e.Current;
             Require(!info.IsPassword,"Password control present. Use manual review.");
-            if(!Supports(info.ControlType,s.verb) || info.ProcessId!=t.pid || !info.IsEnabled ||
+            if(!Supports(info.ControlType,s) || (s.role!=null && s.role!=info.ControlType) ||
+                info.ProcessId!=t.pid || !info.IsEnabled ||
                 info.IsOffscreen || !Matches(info.Name,s.label)) continue;
             if(s.verb=="verify") return e;
             Require(found==null,"Ambiguous control label.");
             found=e;
         }
+        if(found!=null && s.pinned!=null) Require(Id(found)==s.pinned,"Planned control changed.");
         return found;
     }
     static string Id(AutomationElement e) {
@@ -213,7 +221,7 @@ class ControlUI {
     }
     static void Act(Target t,Step s,AutomationElement e) {
         Identity(t);
-        Require(e.Current.ProcessId==t.pid && Supports(e.Current.ControlType,s.verb) && !e.Current.IsPassword && e.Current.IsEnabled &&
+        Require(e.Current.ProcessId==t.pid && Supports(e.Current.ControlType,s) && !e.Current.IsPassword && e.Current.IsEnabled &&
                 !e.Current.IsOffscreen && Matches(e.Current.Name,s.label),"The control changed.");
         Guard();
         switch(s.verb) {
@@ -293,7 +301,7 @@ class ControlUI {
         // Resolve the next action from current state. The only optional detour
         // is into a named, reviewed parent. Never explore unrelated controls.
         var container=Container(s);
-        bool opened=container!=null && Execute(t,container,index)=="changed";
+        bool opened=container!=null && s.pinned==null && Execute(t,container,index)=="changed";
         long limit=watch.ElapsedMilliseconds+3000;
         string changed=null;
         int stale=0;
@@ -353,7 +361,7 @@ class ControlUI {
             Require(task.steps.Length>=1 && task.steps.Length<=10 && task.windows.Length<=3,"Invalid scope.");
             for(int i=0;i<task.steps.Length;i++) {
                 var s=task.steps[i];
-                var answer=Execute(task.windows[s.target],s,i);
+                var answer=IsGoal(s)?Pursue(task.windows[s.target],s):Execute(task.windows[s.target],s,i);
                 Guard();
                 Console.WriteLine(answer);
             }

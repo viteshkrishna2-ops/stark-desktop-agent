@@ -8,6 +8,7 @@ from pathlib import Path
 from queue import Queue, Empty
 import re
 import subprocess
+import desktop_goals
 from threading import Thread
 from time import monotonic
 
@@ -72,13 +73,22 @@ class Task:
         for i,target in enumerate(self.windows,1):
             lines.append(f"{i}. {target.title} ({target.image}, PID {target.pid})")
         for i,step in enumerate(self.steps,1):
+            if isinstance(step,desktop_goals.Objective):
+                tab=f' On the “{step.tab}” tab.' if step.tab else ""
+                lines.append(f"{i}. Window {step.target+1}   {step.describe()}"+tab)
+                continue
             detail=f' with “{step.value}”' if step.value else ""
             context=(f'Open the “{step.tab}” tab if needed. ' if step.tab else
                      f'Expand “{step.branch}” if needed. Select only within it. ' if step.branch else "")
             lines.append(f"{i}. Window {step.target+1}   {context}{step.verb.capitalize()} “{step.label}”"+detail)
-        lines.append("Use Windows accessibility first. For missing verification text, "
-                     "read the approved window image with local OCR in memory. "
-                     "Move the mouse, press a key or change focus to take over. "
+        if isinstance(self.steps[0],desktop_goals.Objective):
+            lines.append("Choose matching controls locally from Windows accessibility labels. "
+                         "May open related branches or tabs. Up to ten verified steps. "
+                         "Only grant access to trusted, non-sensitive apps.")
+        else:
+            lines.append("Use Windows accessibility first. For missing verification text, "
+                         "read the approved window image with local OCR in memory.")
+        lines.append("Move the mouse, press a key or change focus to take over. "
                      "Stop cancels remaining actions. Changes already made remain.")
         return "\n".join(lines)
 
@@ -89,6 +99,12 @@ def sensitive(text):
 
 def parse(goal):
     text=request(goal).rstrip(" .!?")
+    direct=WINDOW.match(text)
+    if (len(text)<=550 and goal.isprintable() and
+            not (direct and re.match(rf"(?i)^(?:{VERBS}|enter|type|put) ",direct[3]))):
+        objective=desktop_goals.parse(text,TITLE,sensitive)
+        if objective:
+            return objective
     if not re.match(r"(?i)^(?:desktop control[, ]+)?in ",text):
         return None
     text=re.sub(r"(?i)^desktop control[, ]+","",text)
@@ -225,6 +241,7 @@ def run(task,owner,stamp,stop,progress):
     end=monotonic()+90
     count=len(task.steps)
     lines=[]
+    route=[]
     with subprocess.Popen([str(HELPER)],cwd=HELPER.parent,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW) as proc:
         reports=Queue()
@@ -269,6 +286,11 @@ def run(task,owner,stamp,stop,progress):
                 if line is None:
                     proc.wait(timeout=2)
                     break
+                if line.startswith("via ") and len(route)<10 and re.fullmatch(r"via [A-Za-z0-9 ()_.-]{1,72}",line):
+                    route.append(line[4:])
+                    progress(f"Verified {route[-1]}. Input or Ctrl+Shift+K stops control.")
+                    step_end=monotonic()+12
+                    continue
                 lines.append(line)
                 if line in ("changed","already","visible","ocr"):
                     step_end=monotonic()+12
@@ -281,6 +303,10 @@ def run(task,owner,stamp,stop,progress):
     if proc.returncode or len(lines)!=count or any(s not in ("changed","already","visible","ocr") for s in lines):
         reason=lines[-1] if lines and lines[-1].startswith("Paused") else "Paused. Windows could not verify the action."
         done=sum(s in ("changed","already","visible","ocr") for s in lines)
-        raise AssistantError(f"{done}/{count} verified. "+reason+" Check the app before retrying.")
+        via=" Verified "+", ".join(route)+"." if route else ""
+        raise AssistantError(f"{done}/{count} verified. "+reason+via+" Check the app before retrying.")
     scope="1 window" if len(task.windows)==1 else f"{len(task.windows)} windows"
+    if route:
+        noun="goal" if count==1 else "goals"
+        return f"{count}/{count} {noun} verified in {scope}. "+" / ".join(route)+"."
     return f"{count}/{count} verified in {scope}. "+", ".join(lines)+"."

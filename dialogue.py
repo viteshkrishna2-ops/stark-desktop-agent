@@ -50,5 +50,8 @@ class Dialogue:
         # Only explicit observed results may be answered conversationally.
         control=re.fullmatch(r"([1-9]|10)/\1 verified in (?:1 window|[23] windows)\. "
                              r"(?:changed|already|visible|ocr)(?:, (?:changed|already|visible|ocr))*\.",message)
+        if re.fullmatch(r"([123])/\1 goals? verified in (?:1 window|[23] windows)\. [A-Za-z0-9 ()_./-]{1,755}\.",message):
+            self.result=message
+            return
         if control or message.startswith(("Verified Notepad draft:\n","Saved and verified ","Calculator result verified:","Page match from https://")) or re.fullmatch(r"\d+/\d+ verified\. No further actions\.",message):
             self.result=message
