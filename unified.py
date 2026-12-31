@@ -180,7 +180,8 @@ class Launcher:
         self.talk_end = 0
         self.turns = 0
         self.talk_callback = None
-        root.bind("<Unmap>",lambda event:self.stop() if event.widget is root and self.talk_end else None)
+        root.bind("<Unmap>",lambda event:self.stop() if event.widget is root and
+                  (self.talk_end or getattr(getattr(self,"session_panel",None),"active",False)) else None)
         self.status = tk.StringVar(value="Speak and run, type a task and press Enter, or press Ctrl+O to review a local file.")
         tk.Label(p,textvariable=self.status,wraplength=500,justify="left",bg=p["bg"],fg="#bfcad4",
                  font=("Segoe UI",10)).pack(anchor="w")
@@ -210,6 +211,8 @@ class Launcher:
         self.run_button = button(self.buttons,"Run reviewed task",self.start_run,"#8ee8cc","#0e211c")
         self.voice_until = {}
         self.finish = None
+        from voice_panel import Panel
+        self.session_panel=Panel(self,settings,button)
         root.bind("<Escape>",lambda _:self.stop())
         root.bind("<Control-o>",self.pick_file)
         root.protocol("WM_DELETE_WINDOW",self.close)
@@ -347,6 +350,9 @@ class Launcher:
         self.show_warmup()
 
     def stop(self,*,keep_warm=False):
+        if self.session_panel.active:
+            self.session_panel.end()
+        self.session_panel.show_mic("off")
         if self.report:
             self.report=replace(self.report,until=0)
         if not keep_warm:
@@ -396,7 +402,7 @@ class Launcher:
 
     def pick_file(self,event=None,choice=None):
         from tkinter import filedialog
-        if self.talk_end or self.finish or (getattr(self,"worker",None) and self.worker.is_alive()):
+        if self.session_panel.active or self.talk_end or self.finish or (getattr(self,"worker",None) and self.worker.is_alive()):
             self.status.set("Finish or stop the current task before choosing a file.")
             return "break"
         self.reset_task()
@@ -506,6 +512,7 @@ class Launcher:
         self.worker.start()
 
     def poll(self):
+        self.session_panel.poll()
         self.show_warmup()
         if self.evidence and self.evidence.pages and time.monotonic()>=self.evidence.expires:
             self.drop_pages()
@@ -587,7 +594,9 @@ class Launcher:
                     self.next.configure(state="normal")
                 else:
                     self.status.set(result)
-        self.timer = self.root.after(60,self.poll)
+        if not self.session_panel.active:
+            self.session_panel.show_mic("listen" if self.status.get().startswith("Listening locally") else "off")
+        self.timer = self.root.after(35 if self.session_panel.active else 60,self.poll)
 
     def request_selection(self,choice,token):
         if self.cancel is not token or token.is_set():

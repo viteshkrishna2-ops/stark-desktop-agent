@@ -17,6 +17,8 @@ minimized. The review panel shows which shortcuts Windows accepted.
   step-by-step alternative in preview mode. Stop cannot undo completed
   actions. An in-flight operation may finish. Inspect an uncertain result
   before retrying. Use **New task** to return to the launcher.
+- **Voice session** provides spoken answers and follow-up actions for the
+  windows or public page you approve. Wake listening is off by default.
 - **Talk 60s** requires local Whisper and explicit permission each time.
   Up to five turns, each up to 12 seconds, can start in one minute.
   Wait for **Listening locally** before speaking. Try **Calculator two times two**,
@@ -33,6 +35,69 @@ minimized. The review panel shows which shortcuts Windows accepted.
   Multi-step window tasks still require the explicit **Stark run ... confirm**
   phrase. **Dictate** only fills the task field for editing. No background
   listening is enabled. Use Stop or its keyboard shortcut after recording.
+
+## Have a local voice conversation
+
+Use the existing Stark launcher. For a fresh source installation, run
+`build-speech.cmd` and `build-control.cmd` and configure local Whisper.
+Speech output uses an installed Windows desktop voice. Optional wake
+listening requires the Windows English (US) desktop recognizer.
+
+1. Select **Voice session**. For answers only, leave window titles blank
+   and select **No browser**. You can enter up to three exact open window
+   titles separated by a vertical bar. For example, use **System Information**
+   with **Isolated Edge** and **https://docs.python.org/3/**.
+2. Optionally enable **Wait for “Hey Stark” offline**. Select **Review and
+   start** and check the requested scope. Nothing starts listening by default.
+   Say **Hey Stark** by itself. Wait for “Yes?” and the orange listening
+   indicator. Without wake mode, listening starts after the initial prompt.
+3. Try **Show me the sound device in System Information**, then **What about
+   the disk drives?** Next try **Open Tutorial in a new tab**, **Switch to the
+   first tab**, **What was the result?**, and **Stop**. Pause for Stark's
+   answer and wait for the listening indicator between turns.
+
+Stark speaks verified outcomes and gives progress cues for longer actions.
+It turns off input while speaking. Arithmetic runs locally without opening
+Calculator. Try **What is six times seven?**, **Double that**, **What came
+before that?**, or **Recap**. It remembers the last eight results in RAM.
+**Forget everything** clears the conversation without changing permissions.
+Stop ends those permissions and clears the session. The session lasts at most
+five minutes or twenty requests. Each command has a twelve-second recording
+window. Silence or **Go to sleep** returns to the wake phrase when enabled,
+and otherwise ends the conversation.
+
+**General questions with local Ollama** is optional. It may start the
+installed loopback server and uses the existing local model for brief
+informational replies. It receives the question and up to two recent
+question-answer pairs. No browser text, control inventory or task history
+is supplied to the model. Replies may be wrong and cannot run actions.
+
+### Voice permissions and interruption
+
+Use only trusted, non-sensitive apps and public pages. Anyone in earshot
+can hear replies and trigger approved actions. The wake phrase does not
+authenticate a speaker. The indicator distinguishes wake listening, command
+capture and microphone off. Keep Stark visible. Minimizing ends the session.
+Keyboard or pointer input during active turns ends control. During wake
+standby, normal desktop input can continue. Use **Ctrl+Shift+K** or **End
+session** at any time, including during speech and decoding. Spoken Stop
+works when listening for a command. Inspect any action already in progress.
+
+Voice can show or hide supported display options, select views and focus
+search fields in the approved windows. Private Edge can follow exact routine
+links on its approved site and switch between tabs it owns. For an existing
+public tab, choose **Shared tab**, pair via the extension, return to Stark
+and approve the exact URL. Only read, find and scroll are permitted there.
+Switching away or reloading invalidates the observed page. No typing,
+submission, payment or messaging is authorized by these voice permissions.
+Use the separate review workflows for tasks beyond this scope.
+
+On an idle desktop, `python check_session.py` checks wake detection,
+arithmetic, memory, speech and Stop. Add `--live` for a new System Information
+window and public Python documentation in isolated Edge. The checks use
+synthesized input and render speech to memory to avoid using the microphone
+or playing sound. Leave any existing System Information window closed for
+the live check.
 
 ## Find sources without naming a website
 

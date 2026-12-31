@@ -267,7 +267,8 @@ def run(task,owner,stamp,stop,progress):
                 except Empty:
                     continue
             user=c.WinDLL("user32",use_last_error=True)
-            if not user.AllowSetForegroundWindow(w.DWORD(proc.pid)):
+            if (any(w.hwnd!=owner for w in task.windows)
+                    and not user.AllowSetForegroundWindow(w.DWORD(proc.pid))):
                 raise AssistantError(f"Windows declined the handoff ({c.get_last_error()}). No action requested.")
             if stop.is_set() or foreground()!=owner or last_input()!=stamp:
                 raise AssistantError("Stopped before control started.")

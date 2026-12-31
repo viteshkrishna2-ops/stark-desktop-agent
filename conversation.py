@@ -1,0 +1,234 @@
+"""A time-limited, opt-in conversation owns its audio, tabs and volatile memory."""
+import re
+import time
+import threading
+
+import desktop_control as dc
+from browser_live import Edge
+from session_voice import Audio
+from voice_tasks import Clarify, Memory, VoiceBrowser, plan, local_answer
+from web_plan import AssistantError
+
+STOP=re.compile(r"(?i)(?:(?:hey )?stark[, ]+)?(?:please )?(?:stop|cancel|stop listening|end (?:the )?(?:session|conversation)|goodbye|that's all)[.!?]?")
+SLEEP=re.compile(r"(?i)(?:go (?:back )?to sleep|stand by)[.!?]?")
+
+
+class Session:
+    def __init__(self,scope,owner,stop,post,*,paired=None):
+        self.scope=scope
+        self.owner=owner
+        self.stop=stop
+        self.post=post
+        self.stamp=dc.last_input()
+        self.deadline=time.monotonic()+300
+        self.memory=Memory()
+        self.audio=Audio(stop,self.indicate)
+        self.paired=paired
+        self.browser=None
+        self.moving=False
+        self.sleeping=False
+        self.turns=0
+        self.remaining=20
+        self.launcher=owner
+        self.reason="Session ended. Microphone off."
+
+    def halt(self,reason):
+        if not self.stop.is_set():
+            self.reason=reason
+            self.stop.set()
+
+    def monitor(self):
+        # Also called by the GUI while a local recognizer or page is busy.
+        if self.stop.is_set():
+            return
+        if time.monotonic()>=self.deadline:
+            self.halt("Voice permission expired. Microphone off.")
+        elif not self.sleeping:
+            if dc.last_input()!=self.stamp:
+                self.halt("Manual takeover. Check the last action.")
+            elif not self.moving and dc.foreground()!=self.owner:
+                self.halt("Focus changed. Voice control stopped.")
+
+    def guard(self):
+        self.monitor()
+        if self.stop.is_set():
+            raise AssistantError("Stopped.")
+
+    def indicate(self,mode):
+        # Do not open a microphone until the visible Tk indicator has painted.
+        ack=threading.Event()
+        self.post("mic",(mode,ack))
+        if mode in ("wake","listen"):
+            until=time.monotonic()+2
+            while not ack.wait(.02):
+                self.guard()
+                if time.monotonic()>until:
+                    raise AssistantError("Microphone indicator unavailable.")
+            self.guard()
+
+    def say(self,text,*,progress=False):
+        self.guard()
+        self.post("progress" if progress else "answer",text)
+        self.audio.say(text,background=progress)
+        self.guard()
+
+    def awaken(self):
+        self.sleeping=True
+        self.post("progress","Waiting locally for Hey Stark. Say it separately.")
+        if not self.audio.wake() or self.stop.is_set():
+            self.halt("Wake listening ended.")
+            return
+        self.stamp=dc.last_input()
+        self.owner=dc.foreground()
+        self.sleeping=False
+        self.guard()
+        self.say("Yes?")
+
+    def desktop(self,item):
+        i,text=item
+        target=self.scope.windows[i]
+        task=dc.plan(text)
+        if not task or task.windows!=(target,):
+            raise AssistantError("Approved window changed.")
+        if self.owner not in (self.launcher,*(w.hwnd for w in self.scope.windows)):
+            raise AssistantError("Another app has focus. Review again.")
+        self.guard()
+        self.moving=True
+        try:
+            result=dc.run(task,self.owner,self.stamp,self.stop,lambda message:self.post("progress",message))
+            if dc.foreground()!=target.hwnd:
+                raise AssistantError("Focus changed.")
+            self.owner=target.hwnd
+        finally:
+            self.moving=False
+        self.guard()
+        self.post("detail",result)
+        if "goal verified in" not in result:
+            raise AssistantError("Goal not verified.")
+        last=result.split(". ",1)[1].split(" / ")[-1].rstrip(".")
+        verb,_,label=last.partition(" ")
+        if verb=="focus":
+            return "The search field is ready in "+target.title+"."
+        if verb in ("check","uncheck"):
+            return label+" is "+("on." if verb=="check" else "off.")
+        return target.title+" is showing "+label+"."
+
+    def handle(self,text):
+        try:
+            actions=plan(text,self.scope,self.memory)
+        except AssistantError as error:
+            if isinstance(error,Clarify):
+                raise
+            raise Clarify("I couldn't safely interpret that. Please rephrase.") from error
+        self.guard()
+        answers=[]
+        for action in actions:
+            self.guard()
+            kind,value=action.kind,action.payload
+            context=None
+            if kind=="reply":
+                return value
+            if kind=="desktop":
+                self.say("Checking the window.",progress=True)
+                context=value[0]
+                answer=self.desktop(value)
+            elif kind=="browser":
+                if not self.browser:
+                    raise Clarify("No approved browser.")
+                self.say("Checking the page.",progress=True)
+                context="browser"
+                try:
+                    answer=self.browser.perform(value)
+                except Clarify as exc:
+                    if answers:
+                        raise AssistantError("Some steps completed. Check the last result.") from exc
+                    raise
+            elif kind=="chat":
+                self.say("Let me think.",progress=True)
+                try:
+                    answer=local_answer(value,self.memory,self.stop)
+                except Exception:
+                    self.guard()
+                    raise Clarify("The local model couldn't answer. You can still ask for a task.")
+            elif kind=="number":
+                answer="That's "+str(value)+"."
+            elif kind=="answer":
+                answer=value
+            else:
+                raise AssistantError("Unknown task.")
+            self.guard()
+            self.memory.number=value if kind=="number" else None
+            self.memory.remember(answer,context)
+            self.post("detail",answer)
+            answers.append(answer)
+        return " ".join(answers)[:380]
+
+    def run(self):
+        failures=0
+        try:
+            self.guard()
+            if self.scope.shared or self.scope.site:
+                if self.scope.shared:
+                    if self.paired is None or self.paired.stop is not self.stop:
+                        raise AssistantError("A fresh tab pairing is required.")
+                    transport=self.paired
+                else:
+                    transport=Edge(self.scope.site,self.stop,headless=True)
+                self.browser=VoiceBrowser(transport)
+                self.post("progress","Checking the approved public page.")
+                self.browser.begin(paired=self.scope.shared)
+                self.guard()
+            if self.scope.wake:
+                self.awaken()
+            else:
+                self.say("I'm listening.")
+            while self.turns<self.remaining and not self.stop.is_set():
+                self.guard()
+                seconds=min(12,int(self.deadline-time.monotonic()))
+                if seconds<1:
+                    break
+                try:
+                    text=self.audio.listen(seconds).strip()
+                except RuntimeError:
+                    self.guard()
+                    failures+=1
+                    if failures>=2:
+                        self.halt("Repeated audio error. Check the microphone or local speech model.")
+                        break
+                    self.say("I didn't catch that. Please repeat.")
+                    self.turns+=1
+                    continue
+                self.guard()
+                failures=0
+                if STOP.fullmatch(text):
+                    self.halt("Stopped. Conversation cleared.")
+                    break
+                if not text or SLEEP.fullmatch(text):
+                    if not self.scope.wake:
+                        break
+                    self.awaken()
+                    continue
+                self.turns+=1
+                self.post("heard",text)
+                try:
+                    answer=self.handle(text)
+                except Clarify as exc:
+                    answer=str(exc)
+                self.say(answer)
+        except Exception:
+            if not self.stop.is_set():
+                self.reason="Session paused. Check the window, tab and local speech devices. No automatic retry."
+                try:
+                    self.say("I've paused. Check the last step.")
+                except Exception:
+                    pass
+        finally:
+            self.stop.set()
+            self.memory.clear()
+            try:
+                if self.browser:
+                    self.browser.agent.close()
+                elif self.paired:
+                    self.paired.close()
+            finally:
+                self.post("done",self.reason)
