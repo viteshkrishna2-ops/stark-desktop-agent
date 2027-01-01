@@ -28,6 +28,26 @@ from runtime import start_server
 from model_warmup import Warmup
 from task_run import eligible, spoken, run_task
 from dialogue import Dialogue, ASK_RESULT
+from stark_ui import (
+    ActivityBar,
+    ArcOrb,
+    COLORS,
+    GearButton,
+    MicIcon,
+    QuickBar,
+    STATES,
+    TRANSPARENT_KEY,
+    apply_dark_frame,
+    clamp_window,
+    configure_ttk_styles,
+    derive_state,
+    dpi_scale,
+    format_shortcuts_line,
+    make_button,
+    parse_progress,
+    px,
+    set_button_enabled,
+)
 
 
 @dataclass(frozen=True)
@@ -140,83 +160,734 @@ class Launcher:
         self.evidence = None
         self.report = None
         self.note_deadline = 0
-        root.title("Stark   /   Local assistant")
+        root.title("Stark  ·  Local Assistant")
         root.attributes("-topmost", True)
-        root.configure(bg="#15191e")
-        root.resizable(True,False)
-        self.panel = p = tk.Frame(root,bg="#15191e",padx=16,pady=13)
-        p.pack(fill="both",expand=True)
-        top = tk.Frame(p,bg=p["bg"])
+        root.configure(bg=COLORS["bg"])
+        root.resizable(True, False)
+        configure_ttk_styles(root)
+        self.ui_scale = s = dpi_scale(root)
+        self.quick_mode = False
+        self.settings_open = False
+        self.advanced_open = False
+        self.compact = True
+        self._last_visual_state = None
+        root.minsize(px(s, 390), 0)
+        apply_dark_frame(root, color=COLORS["bg"], border=COLORS["border_hi"], text_color=COLORS["text_dim"])
+
+        # Outer bordered floating shell (destroyed cleanly on Launcher.open).
+        self.panel = p = tk.Frame(
+            root,
+            bg=COLORS["bg"],
+            padx=px(s, 14),
+            pady=px(s, 12),
+            highlightthickness=1,
+            highlightbackground=COLORS["border_hi"],
+        )
+        p.pack(fill="both", expand=True)
+
+        def button(parent, label, command, bg=None, fg=None, **kw):
+            base_bg = bg or COLORS["inset"]
+            base_fg = fg or COLORS["text"]
+            hover = kw.pop("hover", None)
+            if hover is None:
+                if base_bg == COLORS["mint"]:
+                    hover = COLORS["mint_hover"]
+                elif base_bg == COLORS["stop"]:
+                    hover = COLORS["stop_hover"]
+                elif base_bg == COLORS["bg"]:
+                    hover = COLORS["surface"]
+                elif base_bg == COLORS["accent_soft"]:
+                    hover = "#1E4652"
+                else:
+                    hover = COLORS["hover"]
+            return make_button(
+                parent,
+                label,
+                command,
+                bg=base_bg,
+                fg=base_fg,
+                hover=hover,
+                scale=s,
+                **kw,
+            )
+
+        # ---- 1. Minimal Header: Identity | Mic pill + Gear + Emergency Stop ----
+        top = tk.Frame(p, bg=COLORS["bg"])
         top.pack(fill="x")
-        tk.Label(top,text="Stark",font=("Segoe UI Semibold",14),bg=p["bg"],fg="#ffffff").pack(side="left")
-        tk.Label(top,text="   LOCAL",font=("Segoe UI",9,"bold"),bg=p["bg"],fg="#78e5bf").pack(side="left")
+        left_id = tk.Frame(top, bg=COLORS["bg"])
+        left_id.pack(side="left", anchor="center")
+        tk.Label(
+            left_id,
+            text="STARK",
+            font=("Segoe UI Semibold", 11),
+            bg=COLORS["bg"],
+            fg=COLORS["text"],
+        ).pack(side="left")
+        tk.Label(
+            left_id,
+            text="LOCAL",
+            font=("Segoe UI Semibold", 7),
+            bg=COLORS["accent_soft"],
+            fg=COLORS["accent"],
+            padx=px(s, 6),
+            pady=px(s, 1),
+        ).pack(side="left", padx=(px(s, 6), 0))
 
-        def button(parent,label,command,bg="#30373e",fg="#f2f5fa"):
-            return tk.Button(parent,text=label,command=command,bg=bg,fg=fg,relief="flat",
-                             activebackground="#d2dbdf",activeforeground="#10161b",bd=0,
-                             cursor="hand2",padx=12,pady=6,font=("Segoe UI Semibold",10))
-        button(top,"Stop   Esc",self.stop,"#9c2639","#ffffff").pack(side="right")
-        button(top,"Start Ollama",self.server,p["bg"],"#bbc6cd").pack(side="right",padx=6)
-        self.browser_button=button(top,"Browser",self.browser)
-        self.browser_button.pack(side="right")
-        row = tk.Frame(p,bg="#252b32",padx=6,pady=6)
-        row.pack(fill="x",pady=(11,8))
-        self.goal = tk.StringVar()
-        self.goal.trace_add("write",lambda *_: self.reset_task())
-        self.entry = entry = tk.Entry(row,width=32,textvariable=self.goal,font=("Segoe UI",12),bg=row["bg"],
-                         fg="#ffffff",insertbackground="white",bd=0,relief="flat")
-        entry.pack(side="left",fill="x",expand=True,padx=8)
-        entry.bind("<Return>",lambda _:self.begin())
-        entry.focus_set()
-        self.voice = button(row,"Dictate",self.listen)
+        # Prominent emergency Stop stays pinned top-right in every mode.
+        self.stop_button = button(
+            top,
+            "Stop  ·  Esc",
+            self.stop,
+            COLORS["stop"],
+            "#ffffff",
+            border=COLORS["stop_border"],
+            focus_color="#FFFFFF",
+            active_bg=COLORS["stop_press"],
+            active_fg="#ffffff",
+            padx=11,
+            pady=4,
+            font=("Segoe UI Semibold", 9),
+        )
+        self.stop_button.pack(side="right", anchor="center")
+        self.gear_button = GearButton(
+            top,
+            self.toggle_settings,
+            size=28,
+            scale=s,
+            bg=COLORS["bg"],
+            fg=COLORS["text_dim"],
+        )
+        self.gear_button.pack(side="right", anchor="center", padx=(0, px(s, 6)))
+        self.mic_host = tk.Frame(top, bg=COLORS["bg"])
+        self.mic_host.pack(side="right", anchor="center")
 
-        self.voice_run = button(row,"Speak and run",lambda:self.listen(True),"#8ee8cc","#0e211c")
-        self.voice_run.pack(side="left",padx=(0,5))
-        self.voice.pack(side="left",padx=(0,5))
-        self.plan_button = button(row,"Plan",self.begin)
-        self.plan_button.pack(side="left")
-        self.talk_button = button(top,"Talk 60s",self.talk,"#8ee8cc","#0e211c")
-        self.talk_button.pack(side="left",padx=10)
+        # ---- 2. Precision Activity / Task Progress Bar ----
+        self.activity = ActivityBar(p, height=3, scale=s, bg=COLORS["border"])
+        self.activity.pack(fill="x", pady=(px(s, 8), px(s, 10)))
+
+        # ---- 3. Central Intuitive Microphone Control ----
+        center = tk.Frame(p, bg=COLORS["bg"])
+        center.pack(fill="x")
+        self.orb = ArcOrb(center, size=76, scale=s, bg=COLORS["bg"])
+        self.orb.configure(cursor="hand2")
+        self.orb.bind("<Button-1>", lambda _e: self.primary_mic_action())
+        self.orb.pack(anchor="center", pady=(px(s, 2), px(s, 8)))
+
+        mic_row = tk.Frame(center, bg=COLORS["bg"])
+        mic_row.pack(anchor="center")
+        self.mic_icon = MicIcon(mic_row, size=20, scale=s, bg=COLORS["bg"], fg=COLORS["mint"])
+        self.mic_icon.pack(side="left", padx=(0, px(s, 6)))
+        self.mic_button = button(
+            mic_row,
+            "Talk to Stark",
+            self.primary_mic_action,
+            COLORS["mint"],
+            COLORS["accent_ink"],
+            padx=18,
+            pady=6,
+            font=("Segoe UI Semibold", 10),
+        )
+        self.mic_button.pack(side="left")
+        self.mic_button.focus_set()
+
+        badge_row = tk.Frame(center, bg=COLORS["bg"])
+        badge_row.pack(anchor="center", pady=(px(s, 8), px(s, 2)))
+        self.state_badge = tk.Label(
+            badge_row,
+            text="READY",
+            font=("Segoe UI Semibold", 8),
+            bg=COLORS["inset"],
+            fg=COLORS["text_dim"],
+            padx=px(s, 7),
+            pady=px(s, 1),
+        )
+        self.state_badge.pack(side="left")
+        self.session_chip = tk.Label(
+            badge_row,
+            text="",
+            font=("Segoe UI", 8),
+            bg=COLORS["bg"],
+            fg=COLORS["text_muted"],
+        )
+
+        # ---- 4. Live Status & Conversational Results ----
+        self.status = tk.StringVar(
+            value="Press Talk to Stark to start a local voice conversation."
+        )
+        self.status_label = tk.Label(
+            p,
+            textvariable=self.status,
+            wraplength=px(s, 420),
+            justify="center",
+            anchor="center",
+            bg=COLORS["bg"],
+            fg=COLORS["text_dim"],
+            font=("Segoe UI", 9),
+        )
+        self.status_label.pack(fill="x", pady=(px(s, 6), 0))
+        p.bind(
+            "<Configure>",
+            lambda e: self._on_panel_resize(e.width),
+        )
+
+        self.report_box = tk.Frame(
+            p,
+            bg=COLORS["surface"],
+            highlightthickness=1,
+            highlightbackground=COLORS["border_hi"],
+        )
+        self._report_accent = tk.Frame(self.report_box, bg=COLORS["accent"], width=max(2, px(s, 3)))
+        self._report_accent.pack(side="left", fill="y")
+        self.report_preview = tk.Text(
+            self.report_box,
+            wrap="word",
+            height=4,
+            width=44,
+            bg=COLORS["surface"],
+            fg=COLORS["text"],
+            insertbackground=COLORS["accent"],
+            selectbackground=COLORS["accent_soft"],
+            selectforeground=COLORS["text"],
+            font=("Segoe UI", 10),
+            relief="flat",
+            bd=0,
+            state="disabled",
+            padx=px(s, 10),
+            pady=px(s, 8),
+            takefocus=1,
+            highlightthickness=2,
+            highlightbackground=COLORS["surface"],
+            highlightcolor=COLORS["focus"],
+        )
+        scroll = ttk.Scrollbar(
+            self.report_box,
+            command=self.report_preview.yview,
+            style="Stark.Vertical.TScrollbar",
+        )
+        self.report_preview.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.report_preview.pack(side="left", fill="both", expand=True)
+
+        # ---- 5. Dynamic Review Action Row (shown only when a task awaits review) ----
+        self.buttons = tk.Frame(p, bg=COLORS["bg"])
+        self.buttons.pack(fill="x")
+        self.next = ttk.Button(
+            self.buttons,
+            text="Continue to review",
+            state="disabled",
+            command=self.accept,
+            style="Stark.TButton",
+        )
+        self.run_button = button(
+            self.buttons,
+            "Run reviewed task",
+            self.start_run,
+            COLORS["mint"],
+            COLORS["accent_ink"],
+        )
+
+        # Shared state + optional prefs (opt-in off by default!)
+        self.voice_until = {}
+        self.finish = None
         self.talk_end = 0
         self.turns = 0
         self.talk_callback = None
-        root.bind("<Unmap>",lambda event:self.stop() if event.widget is root and
-                  (self.talk_end or getattr(getattr(self,"session_panel",None),"active",False)) else None)
-        self.status = tk.StringVar(value="Speak and run, type a task and press Enter, or press Ctrl+O to review a local file.")
-        tk.Label(p,textvariable=self.status,wraplength=500,justify="left",bg=p["bg"],fg="#bfcad4",
-                 font=("Segoe UI",10)).pack(anchor="w")
         self.restart = False
+        self.wake_pref = tk.BooleanVar(value=False)
+        self.interrupt_pref = tk.BooleanVar(value=False)
+        self.chat_pref = tk.BooleanVar(value=False)
         self.shortcuts = tk.StringVar(value="Esc stops the current task")
-        tk.Label(p,textvariable=self.shortcuts,bg=p["bg"],fg="#8d9ca9",
-                 font=("Segoe UI",9)).pack(anchor="w",pady=(5,0))
-        settings=tk.Frame(p,bg=p["bg"])
-        settings.pack(fill="x",pady=(5,0))
-        self.warm_button=button(settings,"",self.toggle_warmup)
-        self.warm_button.pack(side="left")
-        self.warm_note=tk.StringVar()
-        tk.Label(settings,textvariable=self.warm_note,font=("Segoe UI",9),bg=p["bg"],
-                 fg="#bbc6cd",anchor="w").pack(side="left",padx=8)
-        self.warm_status=None
-        self.show_warmup()
-        self.report_box=tk.Frame(p,bg=p["bg"])
-        self.report_preview=tk.Text(self.report_box,wrap="word",height=9,width=60,bg="#20262c",fg="#dbe6ef",
-                                    font=("Segoe UI",10),relief="flat",state="disabled",padx=8,pady=6)
-        scroll=ttk.Scrollbar(self.report_box,command=self.report_preview.yview)
-        self.report_preview.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right",fill="y")
-        self.report_preview.pack(side="left",fill="x",expand=True)
-        self.buttons = tk.Frame(p,bg=p["bg"])
-        self.buttons.pack(fill="x")
-        self.next = ttk.Button(self.buttons,text="Continue to review",state="disabled",command=self.accept)
-        self.run_button = button(self.buttons,"Run reviewed task",self.start_run,"#8ee8cc","#0e211c")
-        self.voice_until = {}
-        self.finish = None
+        self.shortcuts_display = tk.StringVar(value=format_shortcuts_line(self.shortcuts.get()))
+        self.shortcuts.trace_add("write", lambda *_: self.shortcuts_display.set(format_shortcuts_line(self.shortcuts.get())))
+
+        # Required scope review drawer mounts here ONLY when needed.
+        self.drawer_host = tk.Frame(p, bg=COLORS["bg"])
+        self.drawer_host.pack(fill="x")
+
+        # ---- 6. Optional Settings Drawer (behind Gear icon, closed by default) ----
+        self._settings_box = adv = tk.Frame(
+            p,
+            bg=COLORS["surface"],
+            padx=px(s, 12),
+            pady=px(s, 10),
+            highlightthickness=1,
+            highlightbackground=COLORS["border_hi"],
+        )
+        adv_hdr = tk.Frame(adv, bg=COLORS["surface"])
+        adv_hdr.pack(fill="x", pady=(0, px(s, 7)))
+        tk.Label(
+            adv_hdr,
+            text="SETTINGS",
+            font=("Segoe UI Semibold", 8),
+            bg=COLORS["surface"],
+            fg=COLORS["accent"],
+        ).pack(side="left")
+        tk.Label(
+            adv_hdr,
+            text="Ctrl+O file  ·  Ctrl+, close",
+            font=("Segoe UI", 8),
+            bg=COLORS["surface"],
+            fg=COLORS["text_muted"],
+        ).pack(side="right")
+
+        # Opt-in voice preferences
+        for label_text, var in (
+            ("Wait for “Hey Stark” offline (opt-in)", self.wake_pref),
+            ("Listen for interruptions during replies (opt-in)", self.interrupt_pref),
+            ("General questions with local Ollama (opt-in)", self.chat_pref),
+        ):
+            cb = tk.Checkbutton(
+                adv,
+                text=label_text,
+                variable=var,
+                command=self.sync_visual_state,
+                anchor="w",
+                bg=COLORS["surface"],
+                fg=COLORS["text"],
+                activebackground=COLORS["surface"],
+                activeforeground="#ffffff",
+                selectcolor=COLORS["inset"],
+                font=("Segoe UI", 9),
+                relief="flat",
+                bd=0,
+                takefocus=1,
+                highlightthickness=2,
+                highlightbackground=COLORS["surface"],
+                highlightcolor=COLORS["focus"],
+                cursor="hand2",
+                pady=px(s, 1),
+            )
+            cb.bind("<FocusIn>", lambda _e, w=cb: w.configure(highlightbackground=COLORS["focus"]))
+            cb.bind("<FocusOut>", lambda _e, w=cb: w.configure(highlightbackground=COLORS["surface"]))
+            cb.pack(fill="x")
+
+        # Manual text input row
+        self._cmd_frame = row = tk.Frame(
+            adv,
+            bg=COLORS["inset"],
+            padx=px(s, 5),
+            pady=px(s, 4),
+            highlightthickness=1,
+            highlightbackground=COLORS["border_hi"],
+        )
+        row.pack(fill="x", pady=(px(s, 8), px(s, 7)))
+        entry_wrap = tk.Frame(row, bg=COLORS["inset"])
+        entry_wrap.pack(side="left", fill="x", expand=True, padx=(px(s, 5), px(s, 5)))
+        self.goal = tk.StringVar()
+        self.goal.trace_add("write", lambda *_: self._on_goal_change())
+        self.entry = entry = tk.Entry(
+            entry_wrap,
+            width=18,
+            textvariable=self.goal,
+            font=("Segoe UI", 10),
+            bg=COLORS["inset"],
+            fg=COLORS["text"],
+            disabledbackground=COLORS["surface"],
+            disabledforeground=COLORS["text_muted"],
+            insertbackground=COLORS["accent"],
+            selectbackground=COLORS["accent_soft"],
+            selectforeground=COLORS["text"],
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+        )
+        entry.pack(fill="x", expand=True, ipady=px(s, 3))
+        self._placeholder = tk.Label(
+            entry_wrap,
+            text="Manual task (press Enter)…",
+            font=("Segoe UI", 9),
+            bg=COLORS["inset"],
+            fg=COLORS["text_muted"],
+            cursor="xterm",
+        )
+        self._placeholder.bind("<Button-1>", lambda _: entry.focus_set())
+        self._sync_placeholder()
+        entry.bind("<Return>", lambda _: self.begin())
+        entry.bind("<FocusIn>", lambda _: row.configure(highlightbackground=COLORS["focus"]))
+        entry.bind("<FocusOut>", lambda _: row.configure(highlightbackground=COLORS["border_hi"]))
+
+        self.voice = button(row, "Dictate", self.listen, bg=COLORS["surface"], padx=8, pady=4)
+        self.voice.pack(side="left", padx=(0, px(s, 4)))
+        self.plan_button = button(row, "Plan", self.begin, bg=COLORS["surface"], padx=8, pady=4)
+        self.plan_button.pack(side="left")
+
+        # Scope & secondary tools row
+        adv_tools = tk.Frame(adv, bg=COLORS["surface"])
+        adv_tools.pack(fill="x")
         from voice_panel import Panel
-        self.session_panel=Panel(self,settings,button)
-        root.bind("<Escape>",lambda _:self.stop())
-        root.bind("<Control-o>",self.pick_file)
-        root.protocol("WM_DELETE_WINDOW",self.close)
-        self.timer = root.after(60,self.poll)
+        self.session_panel = Panel(self, adv_tools, button)
+        self.voice_run = button(
+            adv_tools, "Speak once", lambda: self.listen(True),
+            COLORS["inset"], COLORS["text"], padx=8, pady=4,
+            font=("Segoe UI", 8),
+        )
+        self.voice_run.pack(side="left", padx=(0, px(s, 4)))
+        self.talk_button = button(
+            adv_tools, "Talk 60s", self.talk, COLORS["inset"], COLORS["text"],
+            padx=8, pady=4, font=("Segoe UI", 8),
+        )
+        self.talk_button.pack(side="left", padx=(0, px(s, 4)))
+        self.browser_button = button(
+            adv_tools, "Browser", self.browser,
+            padx=8, pady=4, font=("Segoe UI", 8),
+        )
+        self.browser_button.pack(side="left")
+
+        adv_sys = tk.Frame(adv, bg=COLORS["surface"])
+        adv_sys.pack(fill="x", pady=(px(s, 6), 0))
+        self.warm_button = button(
+            adv_sys,
+            "",
+            self.toggle_warmup,
+            COLORS["surface"],
+            COLORS["text_dim"],
+            border=COLORS["border"],
+            hover=COLORS["hover"],
+            padx=7,
+            pady=3,
+            font=("Segoe UI", 8),
+        )
+        self.warm_button.pack(side="left", padx=(0, px(s, 4)))
+        self.ollama_button = button(
+            adv_sys,
+            "Start Ollama",
+            self.server,
+            COLORS["surface"],
+            COLORS["text_dim"],
+            border=COLORS["border"],
+            hover=COLORS["hover"],
+            active_fg=COLORS["text"],
+            padx=7,
+            pady=3,
+            font=("Segoe UI", 8),
+        )
+        self.ollama_button.pack(side="left")
+        self.warm_note = tk.StringVar()
+        tk.Label(
+            adv_sys,
+            textvariable=self.warm_note,
+            font=("Segoe UI", 8),
+            bg=COLORS["surface"],
+            fg=COLORS["text_muted"],
+            anchor="e",
+        ).pack(side="right")
+
+        adv_footer = tk.Frame(adv, bg=COLORS["surface"])
+        adv_footer.pack(fill="x", pady=(px(s, 6), 0))
+        self.forget_button = button(
+            adv_footer, "Forget voice consent", self.session_panel.forget,
+            COLORS["inset"], COLORS["text_dim"], padx=7, pady=3, font=("Segoe UI",8),
+        )
+        self.forget_button.pack(side="right")
+        self.shortcuts_label = tk.Label(
+            adv_footer,
+            textvariable=self.shortcuts_display,
+            bg=COLORS["surface"],
+            fg=COLORS["text_muted"],
+            font=("Segoe UI", 8),
+            anchor="w",
+            justify="left",
+            wraplength=px(s, 390),
+        )
+        self.shortcuts_label.pack(side="left", fill="x", expand=True)
+        self.warm_status = None
+        self.show_warmup()
+
+        root.bind("<Unmap>", lambda event: self.stop() if event.widget is root and
+                  (self.talk_end or getattr(getattr(self, "session_panel", None), "active", False)) else None)
+        root.bind("<Escape>", lambda _: self.stop())
+        root.bind("<Control-o>", self.pick_file)
+        root.bind("<Control-m>", lambda _: self.toggle_settings())
+        root.bind("<Control-comma>", lambda _: self.toggle_settings())
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.sync_visual_state()
+        self._expand_after = None
+        self.quick_bar = QuickBar(
+            root,
+            self.goal,
+            self.begin,
+            self.primary_mic_action,
+            self.dismiss_quick_bar,
+            scale=s,
+        )
+        self.timer = root.after(60, self.poll)
+
+    def _cancel_expand_anim(self):
+        aid = getattr(self, "_expand_after", None)
+        self._expand_after = None
+        if aid is not None:
+            try:
+                if aid in self.root.tk.call("after", "info"):
+                    self.root.after_cancel(aid)
+            except Exception:
+                pass
+        try:
+            self.root.attributes("-alpha", 1.0)
+        except Exception:
+            pass
+
+    def _animate_expand(self, step=0):
+        self._expand_after = None
+        if self.closed or self.quick_mode:
+            try:
+                self.root.attributes("-alpha", 1.0)
+            except Exception:
+                pass
+            return
+        alphas = (0.86, 0.94, 1.0)
+        try:
+            self.root.attributes("-alpha", alphas[min(step, len(alphas) - 1)])
+        except Exception:
+            return
+        if step + 1 < len(alphas):
+            self._expand_after = self.root.after(22, self._animate_expand, step + 1)
+
+    def dismiss_quick_bar(self):
+        """Close the Quick Bar safely, cancelling any active work."""
+        self.stop()
+        if not self.closed:
+            self.root.withdraw()
+
+    def on_summon(self):
+        """Summon via Ctrl+Shift+J: show Quick Bar when idle, or focus active HUD."""
+        has_active_work = bool(
+            self.pending
+            or self.talk_end
+            or self.finish
+            or getattr(self.session_panel, "active", False)
+            or (getattr(self, "worker", None) and self.worker.is_alive())
+            or self.report_box.winfo_manager()
+            or self.settings_open
+        )
+        if has_active_work:
+            if self.quick_mode:
+                self.set_quick_mode(False)
+            self.entry.focus_set() if self.settings_open else self.mic_button.focus_set()
+        else:
+            self.set_quick_mode(True)
+            self.quick_bar.entry.focus_set()
+
+    def set_quick_mode(self, enabled):
+        enabled = bool(enabled)
+        if enabled == self.quick_mode or self.closed or self.session_panel.active:
+            return
+        self._cancel_expand_anim()
+        self.quick_mode = enabled
+        if enabled:
+            self.panel.pack_forget()
+            self.root.overrideredirect(True)
+            self.root.configure(bg=TRANSPARENT_KEY)
+            try:
+                self.root.attributes("-transparentcolor", TRANSPARENT_KEY)
+            except Exception:
+                pass
+            self.root.minsize(0, 0)
+            new_scale = dpi_scale(self.root)
+            self.quick_bar.rescale(new_scale)
+            self.quick_bar.pack(fill="both", expand=True)
+            self.quick_bar.restore_position(self.root)
+            self.quick_bar.entry.focus_set()
+        else:
+            self.quick_bar._cancel_timer()
+            self.quick_bar.pack_forget()
+            try:
+                self.root.attributes("-transparentcolor", "")
+            except Exception:
+                pass
+            self.root.overrideredirect(False)
+            self.root.configure(bg=COLORS["bg"])
+            self.root.minsize(px(self.ui_scale, 390), 0)
+            self.panel.pack(fill="both", expand=True)
+            apply_dark_frame(self.root, color=COLORS["bg"], border=COLORS["border_hi"], text_color=COLORS["text_dim"])
+            self._fit_height()
+            self.mic_button.focus_set()
+            self._animate_expand(0)
+
+    def primary_mic_action(self):
+        """One central microphone control: starts or ends a voice conversation."""
+        panel = self.session_panel
+        if panel.active or self.talk_end or self.finish or (getattr(self,"worker",None) and self.worker.is_alive()):
+            self.stop()
+            return
+        panel.quick_start()
+
+    def _on_panel_resize(self, width):
+        s = self.ui_scale
+        wrap = max(px(s, 260), width - px(s, 30))
+        self.status_label.configure(wraplength=wrap)
+        self.shortcuts_label.configure(wraplength=wrap)
+
+    def _fit_height(self, shrink_width=False):
+        if self.closed or self.quick_mode:
+            return
+        try:
+            for host in (self.drawer_host, self.buttons):
+                if not any(child.winfo_manager() for child in host.winfo_children()):
+                    host.configure(height=1)
+            self.root.update_idletasks()
+            req_w = self.root.winfo_reqwidth()
+            req_h = self.root.winfo_reqheight()
+            cur_w = self.root.winfo_width()
+            target_w = req_w if (shrink_width or cur_w <= 1) else max(req_w, cur_w)
+            clamp_window(self.root, width=target_w, height=req_h)
+        except Exception:
+            pass
+
+    def _on_goal_change(self):
+        self._sync_placeholder()
+        self.reset_task()
+
+    def _sync_placeholder(self):
+        if not hasattr(self, "_placeholder"):
+            return
+        if self.goal.get():
+            self._placeholder.place_forget()
+        else:
+            self._placeholder.place(relx=0, rely=0.5, anchor="w", x=px(self.ui_scale, 2))
+
+    def set_settings(self, open_):
+        open_ = bool(open_)
+        if open_ and self.session_panel.active:
+            return
+        if open_ and self.quick_mode:
+            self.set_quick_mode(False)
+        if open_ == self.settings_open:
+            return
+        self.settings_open = open_
+        self.advanced_open = open_
+        self.compact = not open_
+        s = self.ui_scale
+        self.gear_button.set_active(open_)
+        if open_:
+            self._settings_box.pack(fill="x", pady=(px(s, 8), 0), after=self.drawer_host)
+            self._fit_height()
+            if str(self.entry.cget("state")) == "normal":
+                self.entry.focus_set()
+        else:
+            focused = self.root.focus_get()
+            self._settings_box.pack_forget()
+            self._fit_height(shrink_width=True)
+            if focused is not None and str(focused).startswith(str(self._settings_box)):
+                self.mic_button.focus_set()
+        self.sync_visual_state()
+
+    def toggle_settings(self):
+        self.set_settings(not self.settings_open)
+        return "break"
+
+    def set_advanced(self, open_):
+        self.set_settings(open_)
+
+    def toggle_advanced(self):
+        return self.toggle_settings()
+
+    def set_compact(self, compact):
+        self.set_settings(not compact)
+
+    def toggle_compact(self):
+        return self.toggle_settings()
+
+    def _set_mic_button_style(self, label, bg, fg, hover, border=None, icon_color=None):
+        if self.mic_button.cget("text") != label:
+            self.mic_button.configure(text=label)
+        self.mic_button._stark_bg = bg
+        self.mic_button._stark_fg = fg
+        self.mic_button._stark_hover = hover
+        self.mic_button._stark_ring = border or bg
+        self.mic_button.configure(bg=bg, fg=fg)
+        if self.root.focus_get() is not self.mic_button:
+            self.mic_button.configure(highlightbackground=border or bg)
+        if icon_color and hasattr(self, "mic_icon"):
+            self.mic_icon.set_color(icon_color)
+
+    def sync_visual_state(self):
+        if not hasattr(self, "orb") or self.closed:
+            return
+        panel = getattr(self, "session_panel", None)
+        mic_mode = getattr(panel, "mic_mode", "off") if panel else "off"
+        session_active = bool(getattr(panel, "active", False))
+        talk_active = bool(self.talk_end)
+        worker_alive = bool(getattr(self, "worker", None) and self.worker.is_alive())
+        status_text = self.status.get()
+        state = derive_state(
+            status_text=status_text,
+            mic_mode=mic_mode,
+            session_active=session_active,
+            talk_active=talk_active,
+            worker_alive=worker_alive,
+            finishing=bool(self.finish and self.finish.is_set()),
+        )
+        fraction = parse_progress(status_text)
+        spec = STATES[state]
+        if self.quick_mode and (
+            state in ("listen", "wake", "decode", "working", "speaking")
+            or session_active
+            or talk_active
+            or worker_alive
+            or bool(self.pending)
+            or bool(self.report_box.winfo_manager())
+        ):
+            self.set_quick_mode(False)
+        self.orb.set_state(state)
+        self.activity.update_state(state, fraction=fraction)
+        if hasattr(self, "quick_bar"):
+            self.quick_bar.set_state(state, fraction=fraction)
+        multiline = "\n" in status_text or len(status_text) > 95
+        want_justify = "left" if multiline else "center"
+        want_anchor = "w" if multiline else "center"
+        if self.status_label.cget("justify") != want_justify:
+            self.status_label.configure(justify=want_justify, anchor=want_anchor)
+
+        # Central microphone button label & color match live conversation state.
+        if state == "listen":
+            self._set_mic_button_style("Listening · End", COLORS["coral_soft"], COLORS["coral"], "#3E261B", "#8A5033", COLORS["coral"])
+        elif state == "wake":
+            self._set_mic_button_style("End standby", COLORS["amber_soft"], COLORS["amber"], "#3A2F1C", "#6E572E", COLORS["amber"])
+        elif state == "decode":
+            self._set_mic_button_style("Transcribing…", COLORS["blue_soft"], COLORS["blue"], "#1C2E47", "#335B8C", COLORS["blue"])
+        elif state == "speaking":
+            self._set_mic_button_style("Speaking · End", COLORS["accent_soft"], COLORS["mint"], "#1C4244", "#2B7A68", COLORS["mint"])
+        elif state == "working":
+            self._set_mic_button_style("Working · Stop", COLORS["blue_soft"], COLORS["blue"], "#1C2E47", "#335B8C", COLORS["blue"])
+        elif session_active:
+            self._set_mic_button_style("End session", COLORS["accent_soft"], COLORS["accent"], "#1E4652", "#2B6778", COLORS["accent"])
+        else:
+            self._set_mic_button_style("Talk to Stark", COLORS["mint"], COLORS["accent_ink"], COLORS["mint_hover"], COLORS["mint"], COLORS["mint"])
+
+        if state != self._last_visual_state:
+            self._last_visual_state = state
+            self.state_badge.configure(
+                text=spec["badge"],
+                bg=spec["badge_bg"],
+                fg=spec["badge_fg"],
+            )
+            self.panel.configure(highlightbackground=spec["rim"])
+            self._report_accent.configure(bg=spec["color"])
+            apply_dark_frame(self.root, border=spec["rim"])
+
+        # Subtle turn / opt-in wake chip
+        chip = ""
+        if session_active and getattr(panel, "session", None):
+            turns = getattr(panel.session, "turns", 0)
+            chip = f"  ·  TURN {turns}/20" if turns else "  ·  CONVERSATION"
+        elif session_active:
+            chip = "  ·  SCOPE REVIEW"
+        elif talk_active:
+            chip = f"  ·  TALK {self.turns}/5"
+        elif self.wake_pref.get():
+            chip = "  ·  WAKE ON NEXT SESSION"
+        if chip:
+            if self.session_chip.cget("text") != chip:
+                self.session_chip.configure(text=chip)
+            if not self.session_chip.winfo_manager():
+                self.session_chip.pack(side="left")
+        elif self.session_chip.winfo_manager():
+            self.session_chip.pack_forget()
+        if not self.quick_mode:
+            layout=(status_text,chip,mic_mode,tuple(self.buttons.pack_slaves()))
+            if layout!=getattr(self,"_last_layout",None):
+                self._last_layout=layout
+                self._fit_height()
 
     def close(self):
         if self.closed:
@@ -232,7 +903,7 @@ class Launcher:
             self.talk_callback = None
         self.talk_end = 0
         for b in (self.voice,self.voice_run,self.plan_button):
-            b.configure(state="normal")
+            set_button_enabled(b,True)
         self.talk_button.configure(text="Talk 60s")
         self.entry.configure(state="normal")
 
@@ -246,7 +917,7 @@ class Launcher:
             return
         self.stop()
         if not configured_model():
-            self.status.set("Talk requires local Whisper. Use Speak and run for one command.")
+            self.status.set("Talk requires local Whisper. Use Speak once in Settings for one command.")
             return
         if not messagebox.askyesno("Start local conversation?",
                 "Listen locally for up to five turns in 60 seconds, up to 12 seconds each. "
@@ -261,7 +932,7 @@ class Launcher:
         self.turns = 0
         self.talk_button.configure(text="End talk")
         for b in (self.voice,self.voice_run,self.plan_button):
-            b.configure(state="disabled")
+            set_button_enabled(b,False)
         self.next_turn()
 
     def next_turn(self):
@@ -341,8 +1012,8 @@ class Launcher:
         state=(self.warmup.on,self.warmup.status)
         if state!=self.warm_status:
             self.warm_status=state
-            self.warm_button.configure(text="Ollama warm-up  ·  "+("On" if state[0] else "Off"),
-                                       fg="#8ee8cc" if state[0] else "#f2f5fa")
+            self.warm_button.configure(text="Warm-up · "+("On" if state[0] else "Off"),
+                                       fg=COLORS["mint"] if state[0] else COLORS["text_muted"])
             self.warm_note.set(state[1] or "Load on demand")
 
     def toggle_warmup(self):
@@ -362,6 +1033,7 @@ class Launcher:
         self.drop_pages()
         self.reset_task()
         self.status.set("Stopped. Check any action already in progress.")
+        self.sync_visual_state()
 
     def drop_pages(self):
         if self.evidence and self.evidence.pages:
@@ -369,6 +1041,11 @@ class Launcher:
 
     def reset_task(self):
         self.cancel.set()
+        had_overlay = bool(
+            self.report_box.winfo_manager()
+            or self.run_button.winfo_manager()
+            or self.next.winfo_manager()
+        )
         self.report_box.pack_forget()
         self.entry.configure(state="normal")
         self.pending = None
@@ -378,8 +1055,10 @@ class Launcher:
         self.run_button.configure(text="Run reviewed task")
         self.finish = None
         self.voice.configure(text="Dictate")
-        self.voice_run.configure(text="Speak and run")
-        self.status.set("Press Enter to plan. Nothing runs until you approve.")
+        self.voice_run.configure(text="Speak once")
+        self.status.set("Press Talk to Stark or open Settings to type a task.")
+        if had_overlay:
+            self._fit_height()
 
     def server(self):
         self.stop()
@@ -440,8 +1119,10 @@ class Launcher:
         return "break"
 
     def begin(self):
-        if self.talk_end:
+        if self.talk_end or self.session_panel.active:
             return
+        if self.quick_mode:
+            self.set_quick_mode(False)
         if getattr(self,"worker",None) and self.worker.is_alive():
             self.status.set("Waiting for the local planner to finish.")
             return
@@ -470,6 +1151,7 @@ class Launcher:
                 self.show_report(study.review())
                 self.run_button.configure(text="Control reviewed windows")
                 self.run_button.pack(side="left",pady=(8,0))
+                self._fit_height()
                 return
             self.review_research(study)
             if (isinstance(follow,research.Followup) and follow.mode!="open" and
@@ -549,11 +1231,12 @@ class Launcher:
                                 self.end_talk()
                                 self.status.set(result["message"]+" Conversation ended.")
                         else:
-                            self.entry.focus_set()
+                            if self.settings_open:
+                                self.entry.focus_set()
                     continue
                 self.finish = None
                 self.voice.configure(text="Dictate")
-                self.voice_run.configure(text="Speak and run")
+                self.voice_run.configure(text="Speak once")
                 if isinstance(result,tuple):
                     if result[0]:
                         self.goal.set(result[0])
@@ -589,13 +1272,19 @@ class Launcher:
                     description = result.summary()
                     if eligible(result):
                         self.run_button.pack(side="left",pady=(8,0))
-                        description += ("\nRun once within 90s. Use a blank Calculator only." if result.calculation else "\nRun once within 90s. New blank Notepad only. No saving or sending.")
+                        description += "\nRun once within 90s."
+                        if result.calculation:
+                            description += " Use a blank Calculator only."
+                        elif not result.windows and "notepad" in result.task.lower():
+                            description += " New blank Notepad only. No saving or sending."
                     self.status.set(description)
                     self.next.configure(state="normal")
+                    self._fit_height()
                 else:
                     self.status.set(result)
         if not self.session_panel.active:
             self.session_panel.show_mic("listen" if self.status.get().startswith("Listening locally") else "off")
+        self.sync_visual_state()
         self.timer = self.root.after(35 if self.session_panel.active else 60,self.poll)
 
     def request_selection(self,choice,token):
@@ -651,12 +1340,16 @@ class Launcher:
         self.root.after(delay*1000,launch)
 
     def show_report(self,body):
-        self.report_preview.configure(state="normal")
+        if self.quick_mode:
+            self.set_quick_mode(False)
+        lines=sum(max(1,(len(line)+41)//42) for line in (body.splitlines() or [""]))
+        self.report_preview.configure(state="normal",height=max(3,min(10,lines)))
         self.report_preview.delete("1.0","end")
         self.report_preview.insert("1.0",body)
         self.report_preview.configure(state="disabled")
         self.report_preview.yview_moveto(0)
-        self.report_box.pack(fill="x",pady=(6,0),before=self.buttons)
+        self.report_box.pack(fill="x",pady=(px(self.ui_scale,8),0),before=self.buttons)
+        self._fit_height()
 
     def review_research(self,job):
         self.pending=job
@@ -678,6 +1371,7 @@ class Launcher:
                 label="Use reviewed topic"
         self.run_button.configure(text=label)
         self.run_button.pack(side="left",pady=(8,0))
+        self._fit_height()
 
     def run_research(self,job):
         token=self.cancel
@@ -980,8 +1674,19 @@ class Launcher:
         isolated=isinstance(proposal,BrowserRequest) and not proposal.shared
         self.stop(keep_warm=isolated)
         self.root.after_cancel(self.timer)
+        self._cancel_expand_anim()
+        if self.quick_mode:
+            self.set_quick_mode(False)
+            self._cancel_expand_anim()
+        self.orb.stop()
+        self.activity.stop()
+        self.quick_bar.stop()
+        self.quick_bar.destroy()
         self.root.unbind("<Escape>")
         self.root.unbind("<Control-o>")
+        self.root.unbind("<Control-m>")
+        self.root.unbind("<Control-comma>")
+        self.root.minsize(0, 0)
         self.panel.destroy()
         self.root.resizable(True,True)
         self.ui = review(self.root,proposal)
@@ -1023,8 +1728,10 @@ if __name__ == "__main__":
     while True:
         window = tk.Tk()
         launcher = Launcher(window,warmup=warmup)
+        launcher.set_quick_mode(True)
         window.deiconify()
         window.state("normal")
+        clamp_window(window)
         launcher.dialogue = dialogue
         keys = Hotkeys()
         attach(launcher,keys)

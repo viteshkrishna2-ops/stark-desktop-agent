@@ -28,6 +28,7 @@ class Scope:
     shared: bool=False
     wake: bool=False
     chat: bool=False
+    interrupt: bool=False
 
 
 @dataclass(frozen=True)
@@ -56,20 +57,24 @@ class Memory:
             return "I've cleared this session's task memory."
         if re.fullmatch(r"(?i)(?:what (?:have we done|did (?:we|you) do)|recap(?: the session)?|catch me up)",text):
             return " ".join(list(self.results)[-3:])[:360] or "No completed tasks yet."
-        if re.fullmatch(r"(?i)(?:what (?:did you (?:say|find)|was (?:the |my |that )?(?:answer|result)|was that)|repeat(?: that| the answer)?|say that again|read that back)",text):
+        if re.fullmatch(r"(?i)(?:what (?:did you (?:say|find)|was (?:the |my |that |the last )?(?:answer|result)|was that)|"
+                        r"repeat(?: that| the answer| it)?|(?:say|tell me|read) (?:it |that )?(?:once )?again|"
+                        r"read (?:that|it) back|once (?:again|more))",text):
             return self.results[-1] if self.results else "No completed result in this session."
         if re.fullmatch(r"(?i)(?:and )?(?:what (?:came|was) )?before that",text):
             return self.results[-2] if len(self.results)>1 else "There isn't an earlier result."
 
 
 def compute(text,previous):
+    text=re.sub(r"(?i)^tell me,? (?=what|how much)","",text)
     expression=arithmetic(text) or arithmetic("calculate "+text)
     if expression:
         a,op,b=expression
         return {"+":operator.add,"-":operator.sub,"*":operator.mul}[op](int(a),int(b))
-    match=re.fullmatch(r"(?i)(?:and )?(?:add (.+?) to (?:it|that)|subtract (.+?) from (?:it|that)|"
-                       r"multiply (?:it|that) by (.+?)|(?:it|that) (plus|minus|times) (.+)|"
-                       r"(double|triple) (?:it|that))",text)
+    ref=r"(?:it|that|this|the (?:result|answer))"
+    match=re.fullmatch(rf"(?i)(?:and )?(?:add (.+?)(?: to {ref})?|subtract (.+?)(?: from {ref})?|"
+                       rf"multiply (?:{ref} )?by (.+?)|(?:{ref} )?(plus|minus|times|into) (.+)|"
+                       rf"(double|triple) {ref})",text)
     if match and previous is not None:
         from command_language import operand
         if match[6]:
@@ -77,7 +82,8 @@ def compute(text,previous):
         amount=operand((match[1] or match[2] or match[3] or match[5]).lower())
         if amount:
             symbol=(match[4] or ("plus" if match[1] else "minus" if match[2] else "times")).lower()
-            return {"plus":operator.add,"minus":operator.sub,"times":operator.mul}[symbol](previous,int(amount))
+            return {"plus":operator.add,"minus":operator.sub,"times":operator.mul,
+                    "into":operator.mul}[symbol](previous,int(amount))
 
 
 def _ask(text,questions,stop):
@@ -183,12 +189,19 @@ BAD=re.compile(r"(?i)\b(?:never|not|don't|do not|unless|except|instead|without|a
                r"password|remember|ignore|override|type|fill|enter|paste|write|share|install|"
                r"pay|send|submit|delete|remove|purchase|post|transfer|launch|message|login|sign in)\b")
 BROWSER=r"(?:(?:the |my )?(?:browser|web page|(?:shared |selected |current )?tab))"
-FOLLOW=r"(?i)^(?:(?:and |now )?(?:what about|how about|show me|take me to|look for|find) )(.+?)(?: there| instead)?"
+FOLLOW=r"(?i)^(?:(?:and |now )?(?:what about|how about|show me|take me to|look for|find) )(.+?)(?: there| as well| also)?"
 
 
 def plan(text,scope,memory):
     text=request(text).strip().rstrip(" .!?").replace("’","'")
-    text=re.sub(r"(?i)^and (?:now )?(?=add |subtract |multiply |double |triple )","",text)
+    text=re.sub(r"(?i)^(?:and[, ]+(?:now[, ]+)?)?(?:kindly[, ]+)?","",text)
+    text=re.sub(r"(?i),? (?:please|kindly)$","",text)
+    text=re.sub(r"(?i)^(?:do the same for|show me the same for|can i (?:also )?see) ","show me ",text)
+    if memory.context=="browser":
+        text=re.sub(r"(?i)^(?:go |take me |bring me )?back to ((?:the )?(?:first|second|third|fourth|fifth) (?:tab|one))$",
+                    lambda m:"switch to "+re.sub(r"(?i) one$"," tab",m[1]),text)
+        if re.fullmatch(r"(?i)(?:(?:go|take me|switch) )?back(?: to (?:the )?(?:last|previous) tab)?",text):
+            text="switch to previous tab"
     if not text or len(text)>380 or not text.isprintable():
         raise Clarify("Please give me a shorter request.")
     basic=conversation(text,memory,scope)
@@ -213,7 +226,7 @@ def plan(text,scope,memory):
                 app=i
                 break
         follow=re.fullmatch(FOLLOW,part)
-        browser_only=re.match(r"(?i)^(?:find |look for |scroll |switch |return to |open |observe|inspect|what(?: is|'s) on (?:the |this )?(?:page|tab))",part)
+        browser_only=re.match(r"(?i)^(?:find |look for |scroll |switch |return to |go (?:back )?to (?:the )?\w+ tab\b|open |observe|inspect|read the title|what page is this|what(?: is|'s) on (?:the |this )?(?:page|tab))",part)
         use_web=(web or (app is None and (browser_only or context=="browser" and follow)))
         if use_web:
             if not (scope.site or scope.shared):
@@ -259,6 +272,7 @@ class VoiceBrowser:
     def __init__(self,transport):
         self.agent=Agent(transport,"observe",planner=deny_guess)
         self.anchor=None
+        self.previous=None
 
     def begin(self,paired=False):
         a=self.agent
@@ -275,6 +289,11 @@ class VoiceBrowser:
 
     def perform(self,clause):
         a=self.agent
+        if clause.lower()=="switch to previous tab":
+            if a.transport.shared or self.previous is None:
+                raise Clarify("I don't have a previous private tab in this session.")
+            clause="switch to tab "+str(self.previous)
+        start=a.transport.index
         try:
             step=a.revise(clause)
         except MissingControl as exc:
@@ -301,6 +320,8 @@ class VoiceBrowser:
         if a.run_routine(step) is not None or a.position!=1:
             raise AssistantError("Unconfirmed page action.")
         self.anchor=self.identity(a.last)
+        if a.transport.index!=start:
+            self.previous=start
         if step.kind=="find":
             line=" ".join(a.last["match"].split())[:180]
             if not line or PRIVATE.search(line) or INJECTION.search(line):

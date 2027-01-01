@@ -36,12 +36,24 @@ def check():
         wait(root,ready,7)
         return targets[-1]
 
-    def review(goal,spoken=False):
+    def review(goal,spoken=False,quick=False):
         root.deiconify()
         root.attributes("-topmost",True)
         root.lift()
         root.update()
-        if spoken:
+        if quick:
+            app.set_quick_mode(True)
+            root.update()
+            activate(root)
+            wait(root,lambda:dc.foreground()==hwnd(root) and root.focus_get()==app.quick_bar.entry,3)
+            app.quick_bar.entry.insert(0,goal)
+            app.quick_bar.entry.event_generate("<Return>")
+            root.update()
+            root.event_generate("<KeyRelease-Return>")
+            root.update()
+            assert not app.quick_mode and not app.session_panel.active
+            assert dc.foreground()==hwnd(root),"Lost foreground expanding Quick Bar"
+        elif spoken:
             app.queue_spoken(goal)
             wait(root,lambda:isinstance(app.pending,dc.Task),3)
         else:
@@ -50,7 +62,8 @@ def check():
         root.update()
         assert isinstance(app.pending,dc.Task),app.status.get()
         assert all(t in targets for t in app.pending.windows)
-        activate(root)
+        if not quick:
+            activate(root)
         wait(root,lambda:dc.foreground()==hwnd(root),2)
         # Let the test activation click drain before simulating the separate approval.
         time.sleep(.25)
@@ -58,8 +71,8 @@ def check():
         assert dc.foreground()==hwnd(root)
         assert app.run_button.winfo_ismapped()
 
-    def run(goal,expect,interrupt=None,spoken=False):
-        review(goal,spoken)
+    def run(goal,expect,interrupt=None,spoken=False,quick=False):
+        review(goal,spoken,quick)
         start=time.monotonic()
         app.run_button.invoke()
         seen=[]
@@ -96,7 +109,7 @@ def check():
     try:
         one=launch("One","full")
         a="In "+one.title+", "
-        result,_=run("Show me the report totals in "+one.title,"tab Reports")
+        result,_=run("Show me the report totals in "+one.title,"tab Reports",quick=True)
         assert "check Include totals" in result and app.dialogue.resolve("What was the result?")==result
         run("Hide report totals in "+one.title,"uncheck Include totals",spoken=True)
         result,_=run("Where can I see the Arctic murres on the Expeditions tab in "+one.title,

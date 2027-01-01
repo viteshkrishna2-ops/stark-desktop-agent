@@ -69,7 +69,10 @@ def dispatch(launcher,action):
                 user.SetForegroundWindow(w.HWND(hwnd))
         # Avoid force-focus or simulated keys. Explicitly focus only our own task field.
         if ui is launcher:
-            launcher.entry.focus_set()
+            if callable(getattr(launcher,"on_summon",None)):
+                launcher.on_summon()
+            else:
+                launcher.entry.focus_set()
 
 
 def attach(launcher,keys):

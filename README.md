@@ -3,7 +3,11 @@
 **Start here.** Double-click **Start-Stark-Unified.cmd** in this folder.
 The desktop shortcut **Stark** opens this same launcher. Open it first.
 Keep one copy running. Closing it releases both global shortcuts. The console can be
-minimized. The review panel shows which shortcuts Windows accepted.
+minimized. The **Quick Bar** opens with the mic off. Type a goal and
+press Enter or select the microphone to expand the JARVIS HUD. Drag the
+bar by its edge to save its position locally. **Ctrl+,** or **Ctrl+M**
+opens Settings, also available from the gear on the expanded HUD.
+Settings shows which shortcuts Windows accepted.
 
 - **Ctrl+Shift+J** brings the overlay forward. **Ctrl+Shift+K** requests Stop
   even while another app has focus. **Esc** stops when Stark has focus.
@@ -17,8 +21,9 @@ minimized. The review panel shows which shortcuts Windows accepted.
   step-by-step alternative in preview mode. Stop cannot undo completed
   actions. An in-flight operation may finish. Inspect an uncertain result
   before retrying. Use **New task** to return to the launcher.
-- **Voice session** provides spoken answers and follow-up actions for the
-  windows or public page you approve. Wake listening is off by default.
+- **Talk to Stark** starts a local conversation after consent. **Scope &
+  permissions** in Settings lets you review specific windows or a public
+  page for one session. Wake listening is off by default.
 - **Talk 60s** requires local Whisper and explicit permission each time.
   Up to five turns, each up to 12 seconds, can start in one minute.
   Wait for **Listening locally** before speaking. Try **Calculator two times two**,
@@ -28,7 +33,7 @@ minimized. The review panel shows which shortcuts Windows accepted.
   Silence, an error, hiding the window, expiry or Stop ends the session.
   Site searches leave Talk for review. During transcription and execution
   the mic is off. Use Ctrl+Shift+K or the visible Stop button then.
-- **Speak and run** asks once per five-minute session. Press it for each task, say
+- **Speak once** asks once per five-minute session. Press it for each task, say
   **Open Calculator** and pause for 1.2 seconds with Whisper. **Finish** ends capture early.
   Stop revokes consent. Dictation has separate consent. Check the transcript. Simple Calculator, Notepad and
   Character Map launches start after two seconds. Stop or edit to cancel.
@@ -40,15 +45,57 @@ minimized. The review panel shows which shortcuts Windows accepted.
 
 Use the existing Stark launcher. For a fresh source installation, run
 `build-speech.cmd` and `build-control.cmd` and configure local Whisper.
-Speech output uses an installed Windows desktop voice. Optional wake
-listening requires the Windows English (US) desktop recognizer.
+Speech output uses an installed Windows desktop voice. Rebuild with
+`build-speech.cmd` when upgrading. Wake and interruption detection need
+the Windows English (US) desktop recognizer. Local Whisper handles app
+and browser commands. Both `en-IN` and `en_IN` select English transcription
+through `LOCAL_ASSISTANT_WHISPER_LANGUAGE`.
 
-1. Select **Voice session**. For answers only, leave window titles blank
+### Check your microphone
+
+Choose **Settings → Scope & permissions → Mic check → Start mic check**. Leave the
+keyboard and pointer alone. Stay quiet for two seconds, say **Hey Stark**
+once when prompted, then wait for the prompt to say **What is seven into
+six?** The result shows the speech level above room noise and separate
+wake and command checks. No task runs. If it misses, move the microphone
+closer, lower the level if clipped, or use a headset and retry.
+
+On success Stark keeps only the noise threshold and a choice between two
+local wake grammars until you close the launcher. The second grammar is
+tried only if the first misses your calibration phrase. Stark writes no
+microphone audio or test transcripts to disk. Use the same default Windows
+input for command capture and speech recognition. Recheck after changing it.
+
+If the input changes during a session, Stark stops and asks you to review
+the new default. Open **Windows Settings → System → Sound → Input** to
+choose it. Check **Privacy & security → Microphone** for desktop app access.
+Mic check shows the input name, capture rate, speech level above room noise
+and separate wake and command results. If you see a dropped-frame warning,
+pause busy audio apps and repeat the entire request. If Stark cannot
+detect a pause, check for fan noise or move closer and rerun Mic check.
+
+The default microphone opens at 16 kHz mono. If its driver rejects that
+rate, Stark tries 48 and 44.1 kHz on the same input and converts in RAM
+using PyAV. An unavailable input or interrupted stream stops the turn.
+
+### Try a hands-free session
+
+On the first mic press, review the options in the HUD. **Cancel** keeps
+the microphone off. **Allow once** starts one session. **Remember & start**
+saves approval for that exact local voice configuration in
+`%LOCALAPPDATA%\Stark\voice-consent.json`. It contains the format version,
+consent flag and three local options. Each new session still needs a mic
+press. A change to wake listening, interruption listening or local chat
+needs fresh approval. **Settings → Forget voice consent** removes it.
+Choosing a window, site or tab always requires a fresh one-session approval.
+The voice review expires after 90 seconds. Separate task reviews still apply.
+
+1. Select **Settings → Scope & permissions**. For answers only, leave window titles blank
    and select **No browser**. You can enter up to three exact open window
    titles separated by a vertical bar. For example, use **System Information**
    with **Isolated Edge** and **https://docs.python.org/3/**.
 2. Optionally enable **Wait for “Hey Stark” offline**. Select **Review and
-   start** and check the requested scope. Nothing starts listening by default.
+   start** and check the requested scope, then **Allow once**. Nothing starts listening by default.
    Say **Hey Stark** by itself. Wait for “Yes?” and the orange listening
    indicator. Without wake mode, listening starts after the initial prompt.
 3. Try **Show me the sound device in System Information**, then **What about
@@ -57,11 +104,15 @@ listening requires the Windows English (US) desktop recognizer.
    answer and wait for the listening indicator between turns.
 
 Stark speaks verified outcomes and gives progress cues for longer actions.
-It turns off input while speaking. Arithmetic runs locally without opening
-Calculator. Try **What is six times seven?**, **Double that**, **What came
-before that?**, or **Recap**. It remembers the last eight results in RAM.
+Try **What is seven into six?**, **Double that**, **Now add five**, **Tell
+me once again**, or **Recap**. In private Edge try **Go back to the previous
+tab** after opening a new tab. Stark remembers the last eight results in RAM.
+Common short requests for time, arithmetic follow-ups, recall and Stop can
+use a restricted offline recognizer during the pause after speech. Resuming
+speech discards the prediction. No app or browser action uses this shortcut.
 **Forget everything** clears the conversation without changing permissions.
-Stop ends those permissions and clears the session. The session lasts at most
+Stop ends current access and clears session memory. It keeps a saved
+local voice preference until you revoke it. The session lasts at most
 five minutes or twenty requests. Each command has a twelve-second recording
 window. Silence or **Go to sleep** returns to the wake phrase when enabled,
 and otherwise ends the conversation.
@@ -74,10 +125,19 @@ is supplied to the model. Replies may be wrong and cannot run actions.
 
 ### Voice permissions and interruption
 
+The microphone is normally off during replies. To try interruption, use
+headphones and enable **Listen for interruptions during replies** before
+review. Ask **What can you do?** During the orange **Interrupt** indicator,
+say **Stark, listen** or **Hey Stark** by itself. Wait for **Listening**,
+then give a fresh command. Only the interruption phrase is recognized
+during speech. A step already in progress can finish. **Stark, stop** or
+**Stop** ends the session. Use the hotkey for immediate cancellation.
+The opening prompt and local decoding do not listen for interruptions.
+Speaker echo and nearby voices can cause false detections.
+
 Use only trusted, non-sensitive apps and public pages. Anyone in earshot
 can hear replies and trigger approved actions. The wake phrase does not
-authenticate a speaker. The indicator distinguishes wake listening, command
-capture and microphone off. Keep Stark visible. Minimizing ends the session.
+authenticate a speaker. Keep Stark visible. Minimizing ends the session.
 Keyboard or pointer input during active turns ends control. During wake
 standby, normal desktop input can continue. Use **Ctrl+Shift+K** or **End
 session** at any time, including during speech and decoding. Spoken Stop
@@ -92,16 +152,24 @@ Switching away or reloading invalidates the observed page. No typing,
 submission, payment or messaging is authorized by these voice permissions.
 Use the separate review workflows for tasks beyond this scope.
 
-On an idle desktop, `python check_session.py` checks wake detection,
+On an idle desktop, `python check_overlay.py` checks typing, focus, consent,
+relaunch, revocation and Stop using temporary settings and simulated audio.
+`python check_session.py` checks wake detection,
 arithmetic, memory, speech and Stop. Add `--live` for a new System Information
 window and public Python documentation in isolated Edge. The checks use
 synthesized input and render speech to memory to avoid using the microphone
 or playing sound. Leave any existing System Information window closed for
-the live check.
+the live check. Add `--interrupt` to include calibration, real-time command
+playback into the recognizer, an interrupted reply and Stop during speech.
+Use `python check_voice_turns.py` for a silent calibration, wake rejection and
+latency check. With PowerShell 7 on PATH and the corresponding voices installed,
+try `python check_voice_turns.py "Microsoft Heera" "Microsoft Ravi"` and
+`python check_session.py --live --interrupt --voice "Microsoft Ravi"`.
+Rendered timings exclude speaker playback and room acoustics.
 
 ## Find sources without naming a website
 
-Try **Speak and run**, or type “Research what a solar eclipse is and
+Try **Speak once**, or type “Research what a solar eclipse is and
 save a short report called Eclipse notes.” Another example is “Find
 public sources about what causes coral bleaching and write a brief
 called Reef stress.”
@@ -136,7 +204,7 @@ The tests supply approvals programmatically.
 
 ## Compare websites in a Word report
 
-Use **Speak and run** or type a request. For example, try one of these.
+Use **Speak once** or type a request. For example, try one of these.
 
 - “Compare third party modules on Python overview and Python tutorial and save as Python modules.”
 - “Using Python overview and Python tutorial, compare standard library and write a Word report named Libraries.”
@@ -188,7 +256,7 @@ synthesized speech. The tests supply approvals and use temporary files.
 
 ## Research a public website and save a sourced text report
 
-Use **Speak and run** or type a complete request in the main task field.
+Use **Speak once** or type a complete request in the main task field.
 Try one of these requests.
 
 - “Using Python documentation glossary, look up iterator and iterable and
@@ -215,7 +283,7 @@ Try one of these requests.
    An optional Notepad check verifies the application, window title and
    displayed text without typing or moving focus to read the editor.
 
-Use **Speak and run** again to ask “What about the iterator?”, “Which sources
+Use **Speak once** again to ask “What about the iterator?”, “Which sources
 did you use?”, “Where did you save it?” or “What did you find?”. These
 questions recheck the exact saved file. They do not fetch the site again.
 If a long topic sounds slightly different, Stark can suggest one close
@@ -238,7 +306,7 @@ The test supplies reviews programmatically and uses temporary output folders.
 
 ## Choose a document and work with its contents
 
-Press **Ctrl+O** while the Stark task field is active, or use **Speak and run**
+Press **Ctrl+O** while the Stark task field is active, or use **Speak once**
 and say **Could you find the deadline in the selected file?** Choose one
 local TXT, MD, DOCX or PDF in the Windows dialog. Cancel to abandon the
 selection. Stark checks metadata and shows the full path before reading
@@ -277,7 +345,7 @@ positive integers from 1 to 999 with addition, subtraction or multiplication.
 After voice consent, supported calculations and simple launches still
 use the existing countdown. Check the interpreted expression before it runs.
 
-Try **Open Notepad and type Workshop starts Friday** with Speak and run.
+Try **Open Notepad and type Workshop starts Friday** with Speak once.
 Stark turns a short dictated line into a quoted draft for manual review.
 Check the exact words and punctuation before approving. Type quotes yourself
 when using the task field. File access, copying and typing require review.
@@ -432,7 +500,7 @@ the reviews programmatically. They never attach to a personal browser.
 
 For a real speech pipeline check, run `python -B check_voice_browser.py`
 on Windows with local Whisper. The check feeds synthesized audio into
-**Speak and run**, supplies test approvals and verifies two live Python
+**Speak once**, supplies test approvals and verifies two live Python
 documentation tasks in headless Edge. It never opens the microphone.
 
 Run `python -B benchmark_live_plan.py --measure --fallback` with the local
@@ -452,7 +520,7 @@ load can affect these measurements.
 
 ## Find text on a public website
 
-Use **Speak and run** or type a request and press Enter. For example, try
+Use **Speak once** or type a request and press Enter. For example, try
 **On www.python.org open About then find programming** or
 **Find programming on www.python.org**. Spoken domains can use “dot”.
 You can also say **Check Python for programming**, **Look up classes in Python docs**
@@ -477,7 +545,7 @@ excerpt in this launcher session without revisiting the site.
 
 ## Desktop goals
 
-With the app already open, describe the result in **Speak and run** or type it
+With the app already open, describe the result in **Speak once** or type it
 and press Enter. Use the exact window title. Examples for two Windows utilities
 are below.
 
@@ -520,7 +588,7 @@ remain local. Speed depends on available CPU and memory.
 
 ## Control open native windows
 
-Use the same Stark shortcut and **Plan** or **Speak and run**. On a fresh
+Use the same Stark shortcut and **Plan** or **Speak once**. On a fresh
 source checkout run `build-control.cmd` once on 64-bit Windows with .NET
 Framework and the Windows Runtime metadata installed. No cloud model or
 account is needed. Keep each target restored and use its exact window title
@@ -568,7 +636,7 @@ English OCR support.
 
 ## Calculator follow-ups
 
-Say **Calculator 2 into 2**, then use **Speak and run** again and say
+Say **Calculator 2 into 2**, then use **Speak once** again and say
 **What was the result?** or **Now 3 times 4**. Only an exact integer
 expression is supported. Each calculation requires a new blank Standard
 Calculator process. A reused window, focus loss, unexpected nested window or

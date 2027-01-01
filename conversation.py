@@ -4,12 +4,14 @@ import time
 import threading
 
 import desktop_control as dc
+import microphone
 from browser_live import Edge
 from session_voice import Audio
+from command_language import arithmetic
 from voice_tasks import Clarify, Memory, VoiceBrowser, plan, local_answer
 from web_plan import AssistantError
 
-STOP=re.compile(r"(?i)(?:(?:hey )?stark[, ]+)?(?:please )?(?:stop|cancel|stop listening|end (?:the )?(?:session|conversation)|goodbye|that's all)[.!?]?")
+STOP=re.compile(r"(?i)(?:(?:hey[, ]+)?stark[, ]+)?(?:(?:please|kindly) )?(?:stop|cancel|stop listening|end (?:the )?(?:session|conversation)|goodbye|that's all)(?:,? please)?[.!?]?")
 SLEEP=re.compile(r"(?i)(?:go (?:back )?to sleep|stand by)[.!?]?")
 
 
@@ -23,6 +25,11 @@ class Session:
         self.deadline=time.monotonic()+300
         self.memory=Memory()
         self.audio=Audio(stop,self.indicate)
+        self.device=self.audio.device=microphone.default_input()
+        self.check_device_at=0
+        self.cut=self.audio.cut
+        self.audio.interrupt=scope.interrupt
+        self.audio.halt=self.halt
         self.paired=paired
         self.browser=None
         self.moving=False
@@ -41,6 +48,11 @@ class Session:
         # Also called by the GUI while a local recognizer or page is busy.
         if self.stop.is_set():
             return
+        if self.device is not None and time.monotonic()>=self.check_device_at:
+            self.check_device_at=time.monotonic()+.25
+            if microphone.default_input()!=self.device:
+                self.halt(microphone.CHANGED)
+                return
         if time.monotonic()>=self.deadline:
             self.halt("Voice permission expired. Microphone off.")
         elif not self.sleeping:
@@ -58,7 +70,7 @@ class Session:
         # Do not open a microphone until the visible Tk indicator has painted.
         ack=threading.Event()
         self.post("mic",(mode,ack))
-        if mode in ("wake","listen"):
+        if mode not in ("off","decode"):
             until=time.monotonic()+2
             while not ack.wait(.02):
                 self.guard()
@@ -68,6 +80,11 @@ class Session:
 
     def say(self,text,*,progress=False):
         self.guard()
+        if not progress:
+            self.audio.wait()
+            self.guard()
+            if self.cut.is_set():
+                return
         self.post("progress" if progress else "answer",text)
         self.audio.say(text,background=progress)
         self.guard()
@@ -123,10 +140,16 @@ class Session:
         self.guard()
         answers=[]
         for action in actions:
+            if answers:
+                self.audio.wait()
             self.guard()
+            if self.cut.is_set():
+                break
             kind,value=action.kind,action.payload
             context=None
             if kind=="reply":
+                if self.browser and not self.memory.results:
+                    self.browser.previous=None
                 return value
             if kind=="desktop":
                 self.say("Checking the window.",progress=True)
@@ -163,6 +186,36 @@ class Session:
             answers.append(answer)
         return " ".join(answers)[:380]
 
+    def mic_check(self):
+        """A user-operated dry run. No task dispatcher, tab or model chat."""
+        report=None
+        try:
+            self.guard()
+            db,wake=self.audio.calibrate()
+            self.guard()
+            text=self.audio.listen(9,mode="test")
+            self.guard()
+            if STOP.fullmatch(text):
+                self.halt("Mic check stopped.")
+                return
+            good=arithmetic(text)==("7","*","6")
+            report=(self.audio.floor,self.audio.alternate,
+                    f"{self.audio.rate} Hz. Speech {db} dB above room. Wake {'passed' if wake else 'missed'}. "
+                    f"Command {'passed' if good else 'missed'}. Mic off. "
+                    +("Calibrated until exit." if good and wake else "Check input and try again."),
+                    good and wake)
+        except AssistantError as error:
+            if not self.stop.is_set():
+                self.reason=str(error)
+        except Exception as error:
+            if not self.stop.is_set():
+                self.reason=str(microphone.explain(error))+" Mic off."
+        finally:
+            if report and not self.stop.is_set():
+                self.post("checked",report)
+            else:
+                self.post("done",self.reason)
+
     def run(self):
         failures=0
         try:
@@ -189,13 +242,17 @@ class Session:
                     break
                 try:
                     text=self.audio.listen(seconds).strip()
-                except RuntimeError:
+                except Exception as error:
                     self.guard()
-                    failures+=1
-                    if failures>=2:
-                        self.halt("Repeated audio error. Check the microphone or local speech model.")
+                    if isinstance(error,AssistantError):
+                        self.halt(str(error))
                         break
-                    self.say("I didn't catch that. Please repeat.")
+                    issue=microphone.explain(error)
+                    failures+=1
+                    if not issue.retry or failures>=2:
+                        self.halt(str(issue)+" Mic off.")
+                        break
+                    self.say(str(issue))
                     self.turns+=1
                     continue
                 self.guard()
@@ -225,6 +282,8 @@ class Session:
         finally:
             self.stop.set()
             self.memory.clear()
+            if self.browser:
+                self.browser.previous=None
             try:
                 if self.browser:
                     self.browser.agent.close()
