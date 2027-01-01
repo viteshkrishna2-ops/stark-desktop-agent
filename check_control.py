@@ -120,6 +120,10 @@ def check():
         run("Show me Coast puffins in "+one.title,"goal verified")
         run("Show me Bay puffins in "+one.title,"goal verified")
         run("Show me puffins in "+one.title,"Several controls")
+        run("Show me North Marsh Herons in "+one.title,"expand North / expand Marsh / select Herons")
+        run("Show me South Marsh Herons in "+one.title,"expand South / expand Marsh / select Herons")
+        run("Show me Marsh Herons in "+one.title,"Several controls")
+        run("Show me North Marsh Herons in "+one.title,"goal verified")
         run("Show me the overview in "+one.title,"tab Overview")
         result,_=run(a+'select Reports then check Include totals then verify Totals shown then '
             'type "Sample" into Filter then click Next then verify Details ready then verify Local preview',

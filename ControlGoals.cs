@@ -67,11 +67,25 @@ partial class ControlUI {
     static bool SearchField(string name) {
         return Regex.IsMatch(name,@"(?i)^(?:search(?: for| by name)?|find(?: what)?)$");
     }
-    static bool Qualified(AutomationElement node,Target t,string goal,string name) {
-        if(!goal.EndsWith(" "+name,StringComparison.Ordinal)) return false;
-        var p=TreeWalker.ControlViewWalker.GetParent(node);
-        return p!=null && p.Current.ProcessId==t.pid && p.Current.ControlType==ControlType.TreeItem &&
-            !p.Current.IsOffscreen && Topic(p.Current.Name)+" "+name==goal;
+    // Match contiguous visible ancestors only. A prefix can authorize
+    // expansion, but selection always requires the complete requested path.
+    static bool TreeRoute(AutomationElement node,Target t,string goal,string name,bool prefix) {
+        if(prefix ? !goal.Contains(" "+name+" ") : !goal.EndsWith(" "+name,StringComparison.Ordinal)) return false;
+        for(int depth=0;depth<2;depth++) {
+            Guard();
+            node=TreeWalker.ControlViewWalker.GetParent(node);
+            if(node==null) return false;
+            var info=node.Current;
+            if(info.ProcessId!=t.pid || info.ControlType!=ControlType.TreeItem ||
+               info.IsOffscreen || !info.IsEnabled || info.IsPassword) return false;
+            string label=Label(info.Name);
+            if(!Eligible(label)) return false;
+            string part=Topic(label);
+            if(part.Length==0) return false;
+            name=part+" "+name;
+            if(prefix ? goal.StartsWith(name+" ",StringComparison.Ordinal) : goal==name) return true;
+        }
+        return false;
     }
     static Candidate Choose(Target t,Step goal,string context) {
         Guard();Identity(t);
@@ -123,10 +137,11 @@ partial class ControlUI {
                 if(wanted==item && goal.verb=="show") {rank=100;verb="tab";final=true;}
                 else if(wanted.StartsWith(item+" ",StringComparison.Ordinal)) {rank=60;verb="tab";}
             } else if(role==ControlType.TreeItem && goal.verb=="show") {
-                if(wanted==item || Qualified(e,t,wanted,item)) {
+                if(wanted==item || TreeRoute(e,t,wanted,item,false)) {
                     rank=100;verb="select";final=true;
                 } else {
                     int related=Relevance(wanted,item);
+                    if(related==0 && TreeRoute(e,t,wanted,item,true)) related=55;
                     if(related>0 && Pattern<ExpandCollapsePattern>(e,ExpandCollapsePattern.Pattern)
                         .Current.ExpandCollapseState==ExpandCollapseState.Collapsed) {
                         rank=related;verb="expand";
@@ -174,7 +189,7 @@ partial class ControlUI {
             Require(next!=null,"No unique route to the requested result. Name a more precise topic.");
             Step step=next.action;
             Require(used.Add(step.pinned),"Control already visited. No retry.");
-            string outcome=Execute(t,step,-1,next.final?goal:null);
+            string outcome=Execute(t,step,-1,next.final || step.verb=="expand"?goal:null);
             Guard();Identity(t);
             ++goalActions;
             if(outcome=="changed") changed=true;

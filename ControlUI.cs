@@ -155,9 +155,11 @@ partial class ControlUI {
             if(s.verb=="verify") return e;
             // Carry the reviewed parent through both pre-input reads and
             // result verification. An unqualified duplicate still fails.
-            if(goal!=null && s.pinned!=null && s.role==ControlType.TreeItem &&
-               s.verb=="select" && Topic(goal.label)!=Topic(s.label) &&
-               !Qualified(e,t,Topic(goal.label),Topic(s.label))) continue;
+            if(goal!=null && s.pinned!=null && s.role==ControlType.TreeItem) {
+                string wanted=Topic(goal.label),item=Topic(s.label);
+                if(s.verb=="select" && wanted!=item && !TreeRoute(e,t,wanted,item,false)) continue;
+                if(s.verb=="expand" && Relevance(wanted,item)==0 && !TreeRoute(e,t,wanted,item,true)) continue;
+            }
             Require(found==null,"Ambiguous control label.");
             found=e;
         }

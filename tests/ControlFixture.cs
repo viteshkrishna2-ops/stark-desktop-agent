@@ -27,7 +27,12 @@ class ControlFixture : Form {
         tree.Nodes.Add("Arctic").Nodes.Add("Murres");
         tree.Nodes.Add("Coast").Nodes.Add("Puffins");
         tree.Nodes.Add("Bay").Nodes.Add("Puffins");
+        tree.Nodes.Add("North").Nodes.Add("Marsh").Nodes.Add("Herons");
+        tree.Nodes.Add("South").Nodes.Add("Marsh").Nodes.Add("Herons");
         trips.Controls.Add(tree);
+        var path=new Label {Dock=DockStyle.Bottom,Height=25};
+        tree.AfterSelect+=delegate {path.Text=tree.SelectedNode.FullPath.Replace(tree.PathSeparator," / ");};
+        trips.Controls.Add(path);
         tabs.TabPages.Add(trips);
         var check=new CheckBox { Text="Include totals",AutoSize=true,Location=new Point(30,30) };
         var totals=new Label {Text="Totals shown",AutoSize=true,Visible=false,Location=new Point(30,80)};
