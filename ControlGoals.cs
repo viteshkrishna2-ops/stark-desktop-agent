@@ -174,7 +174,7 @@ partial class ControlUI {
             Require(next!=null,"No unique route to the requested result. Name a more precise topic.");
             Step step=next.action;
             Require(used.Add(step.pinned),"Control already visited. No retry.");
-            string outcome=Execute(t,step,-1);
+            string outcome=Execute(t,step,-1,next.final?goal:null);
             Guard();Identity(t);
             ++goalActions;
             if(outcome=="changed") changed=true;

@@ -36,6 +36,11 @@ class ControlFixture : Form {
         var done=new Label {Text="Details ready",Visible=false,AutoSize=true,Location=new Point(170,196)};
         var delay=new Timer {Interval=300};
         check.CheckedChanged+=delegate { if(check.Checked) delay.Start();else totals.Visible=false; };
+        if(args[0].StartsWith("Refresh") || args[0]=="Drift") {
+            check.CheckedChanged+=delegate {
+                check.Text=args[0]=="Drift"?"Display headers":check.Checked?"Display totals":"Include totals";
+            };
+        }
         delay.Tick+=delegate { delay.Stop();totals.Visible=check.Checked; };
         next.Click+=delegate { done.Visible=true; };
         report.Controls.AddRange(new Control[]{check,totals,edit,next,done});

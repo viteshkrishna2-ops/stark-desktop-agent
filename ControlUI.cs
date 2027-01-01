@@ -296,7 +296,7 @@ partial class ControlUI {
         return false;
     }
     static void PauseBriefly() { Guard();Thread.Sleep(60);Guard(); }
-    static string Execute(Target t,Step s,int index) {
+    static string Execute(Target t,Step s,int index,Step goal=null) {
         Switch(t);
         // Resolve the next action from current state. The only optional detour
         // is into a named, reviewed parent. Never explore unrelated controls.
@@ -305,11 +305,32 @@ partial class ControlUI {
         long limit=watch.ElapsedMilliseconds+3000;
         string changed=null;
         int stale=0;
+        int refreshes=0;
         bool attemptedOcr=false;
         while(watch.ElapsedMilliseconds<limit) {
             Guard();
             try {
                 var e=Find(t,s);
+                // A display toggle can relabel itself. Re-run the reviewed
+                // objective, never a text similarity search or another toggle.
+                if(e==null && goal!=null && s.role==ControlType.CheckBox &&
+                   (s.verb=="check" || s.verb=="uncheck") && refreshes<2) {
+                    ++refreshes;
+                    var observed=Choose(t,goal,s.tab);
+                    if(observed!=null && observed.final && observed.action.role==s.role &&
+                       observed.action.pinned==s.pinned && observed.action.verb==s.verb) {
+                        var again=Choose(t,goal,s.tab);
+                        if(again!=null && again.final && again.action.role==s.role &&
+                           again.action.pinned==s.pinned && again.action.verb==s.verb &&
+                           again.action.label==observed.action.label) {
+                            s.label=again.action.label;
+                            e=Find(t,s);
+                        }
+                    }
+                    if(e==null && refreshes==2)
+                        throw new Pause(changed==null?"Display control changed before input. Review again.":
+                            "Display state unconfirmed. Target changed after input. No retry.");
+                }
                 if(e==null) {
                     if(s.verb=="verify" && !attemptedOcr && watch.ElapsedMilliseconds>limit-2300) {
                         attemptedOcr=true;

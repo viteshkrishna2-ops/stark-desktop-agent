@@ -157,6 +157,12 @@ def check():
         assert "exactly one" in app.status.get() or "changed" in app.status.get(),app.status.get()
         run(b+"check Include totals","already")
         print("Passed verification, stale window, expiry, Stop, manual takeover and recovery")
+        refresh=launch("Refresh")
+        run("Show me report totals in "+refresh.title,"goal verified")
+        run("Show me report totals in "+refresh.title,"goal verified")
+        run("Hide report totals in "+refresh.title,"goal verified")
+        drift=launch("Drift")
+        run("Show me report totals in "+drift.title,"unconfirmed")
     finally:
         app.close()
         for proc in processes:
