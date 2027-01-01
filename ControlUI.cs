@@ -130,7 +130,7 @@ partial class ControlUI {
     }
     // Search only the approved window's accessibility tree. No text buffers,
     // private values, screenshots or control inventories are returned to Python.
-    static AutomationElement Find(Target t,Step s) {
+    static AutomationElement Find(Target t,Step s,Step goal=null) {
         Guard(); Identity(t);
         var root=AutomationElement.FromHandle(t.Handle);
         Require(root.Current.ProcessId==t.pid,"Unexpected automation root.");
@@ -153,6 +153,11 @@ partial class ControlUI {
                 info.ProcessId!=t.pid || !info.IsEnabled ||
                 info.IsOffscreen || !Matches(info.Name,s.label)) continue;
             if(s.verb=="verify") return e;
+            // Carry the reviewed parent through both pre-input reads and
+            // result verification. An unqualified duplicate still fails.
+            if(goal!=null && s.pinned!=null && s.role==ControlType.TreeItem &&
+               s.verb=="select" && Topic(goal.label)!=Topic(s.label) &&
+               !Qualified(e,t,Topic(goal.label),Topic(s.label))) continue;
             Require(found==null,"Ambiguous control label.");
             found=e;
         }
@@ -310,7 +315,7 @@ partial class ControlUI {
         while(watch.ElapsedMilliseconds<limit) {
             Guard();
             try {
-                var e=Find(t,s);
+                var e=Find(t,s,goal);
                 // A display toggle can relabel itself. Re-run the reviewed
                 // objective, never a text similarity search or another toggle.
                 if(e==null && goal!=null && s.role==ControlType.CheckBox &&
@@ -345,7 +350,7 @@ partial class ControlUI {
                 }
                 if(changed!=null || s.verb=="verify") { PauseBriefly(); continue; }
                 string id=Id(e);
-                var fresh=Find(t,s);
+                var fresh=Find(t,s,goal);
                 if(fresh==null || Id(fresh)!=id || Done(fresh,s)) {
                     Require(++stale<=2,"Control kept changing."); PauseBriefly();continue;
                 }
