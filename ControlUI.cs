@@ -155,10 +155,12 @@ partial class ControlUI {
             if(s.verb=="verify") return e;
             // Carry the reviewed parent through both pre-input reads and
             // result verification. An unqualified duplicate still fails.
+            if(goal!=null && s.pinned!=null && s.role==ControlType.CheckBox &&
+               !DisplayRoute(e,t,Topic(goal.label),Label(info.Name),s.tab)) continue;
             if(goal!=null && s.pinned!=null && s.role==ControlType.TreeItem) {
                 string wanted=Topic(goal.label),item=Topic(s.label);
-                if(s.verb=="select" && wanted!=item && !TreeRoute(e,t,wanted,item,false)) continue;
-                if(s.verb=="expand" && Relevance(wanted,item)==0 && !TreeRoute(e,t,wanted,item,true)) continue;
+                if(s.verb=="select" && wanted!=item && !NamedRoute(e,t,wanted,item,false)) continue;
+                if(s.verb=="expand" && Relevance(wanted,item)==0 && !NamedRoute(e,t,wanted,item,true)) continue;
             }
             Require(found==null,"Ambiguous control label.");
             found=e;
@@ -331,7 +333,7 @@ partial class ControlUI {
                            again.action.pinned==s.pinned && again.action.verb==s.verb &&
                            again.action.label==observed.action.label) {
                             s.label=again.action.label;
-                            e=Find(t,s);
+                            e=Find(t,s,goal);
                         }
                     }
                     if(e==null && refreshes==2)

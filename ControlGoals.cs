@@ -69,15 +69,26 @@ partial class ControlUI {
     }
     // Match contiguous visible ancestors only. A prefix can authorize
     // expansion, but selection always requires the complete requested path.
-    static bool TreeRoute(AutomationElement node,Target t,string goal,string name,bool prefix) {
+    static bool NamedRoute(AutomationElement node,Target t,string goal,string name,bool prefix) {
         if(prefix ? !goal.Contains(" "+name+" ") : !goal.EndsWith(" "+name,StringComparison.Ordinal)) return false;
-        for(int depth=0;depth<2;depth++) {
+        bool tree=node.Current.ControlType==ControlType.TreeItem;
+        bool crossedTree=false;
+        for(int depth=0;depth<3;depth++) {
             Guard();
             node=TreeWalker.ControlViewWalker.GetParent(node);
             if(node==null) return false;
             var info=node.Current;
-            if(info.ProcessId!=t.pid || info.ControlType!=ControlType.TreeItem ||
-               info.IsOffscreen || !info.IsEnabled || info.IsPassword) return false;
+            if(info.ProcessId!=t.pid || info.IsOffscreen || !info.IsEnabled || info.IsPassword) return false;
+            // A native tree container separates the branch from its named group.
+            // Never skip a named container or cross another window or tab.
+            if(tree && !crossedTree && info.ControlType==ControlType.Tree &&
+               String.IsNullOrWhiteSpace(info.Name)) {
+                crossedTree=true;
+                continue;
+            }
+            if(depth>=2 && !crossedTree) return false;
+            if(info.ControlType!=ControlType.Group &&
+               !(tree && !crossedTree && info.ControlType==ControlType.TreeItem)) return false;
             string label=Label(info.Name);
             if(!Eligible(label)) return false;
             string part=Topic(label);
@@ -86,6 +97,12 @@ partial class ControlUI {
             if(prefix ? goal.StartsWith(name+" ",StringComparison.Ordinal) : goal==name) return true;
         }
         return false;
+    }
+    static bool DisplayRoute(AutomationElement e,Target t,string wanted,string name,string context) {
+        string opt=Topic(Regex.Replace(name,@"(?i)^(show|display|include) ",""));
+        return opt.Length>0 && (wanted==opt ||
+            (!String.IsNullOrEmpty(context) && wanted==Topic(context)+" "+opt) ||
+            NamedRoute(e,t,wanted,opt,false));
     }
     static Candidate Choose(Target t,Step goal,string context) {
         Guard();Identity(t);
@@ -129,19 +146,18 @@ partial class ControlUI {
                     rank=25;verb="check";
                 }
             } else if(role==ControlType.CheckBox && DisplayOption(name)) {
-                string opt=Topic(Regex.Replace(name,@"(?i)^(show|display|include) ",""));
-                if(wanted==opt || wanted==Topic(context)+" "+opt && !String.IsNullOrEmpty(context)) {
+                if(DisplayRoute(e,t,wanted,name,context)) {
                     rank=100;verb=goal.verb=="hide"?"uncheck":"check";final=true;
                 }
             } else if(role==ControlType.TabItem && context==null) {
                 if(wanted==item && goal.verb=="show") {rank=100;verb="tab";final=true;}
                 else if(wanted.StartsWith(item+" ",StringComparison.Ordinal)) {rank=60;verb="tab";}
             } else if(role==ControlType.TreeItem && goal.verb=="show") {
-                if(wanted==item || TreeRoute(e,t,wanted,item,false)) {
+                if(wanted==item || NamedRoute(e,t,wanted,item,false)) {
                     rank=100;verb="select";final=true;
                 } else {
                     int related=Relevance(wanted,item);
-                    if(related==0 && TreeRoute(e,t,wanted,item,true)) related=55;
+                    if(related==0 && NamedRoute(e,t,wanted,item,true)) related=55;
                     if(related>0 && Pattern<ExpandCollapsePattern>(e,ExpandCollapsePattern.Pattern)
                         .Current.ExpandCollapseState==ExpandCollapseState.Collapsed) {
                         rank=related;verb="expand";

@@ -55,6 +55,36 @@ class ControlFixture : Form {
             using(var f=new Font("Segoe UI",30,FontStyle.Bold))
                 e.Graphics.DrawString("Local preview",f,Brushes.Black,32,268);
         };
+        if(args[0].StartsWith("Regions")) {
+            var maps=new TabPage("Maps");
+            var studio=new TabPage("Studio");
+            var archive=new TabPage("Archive");
+            tabs.TabPages.AddRange(new[]{maps,studio,archive});
+            foreach(bool second in new[]{false,true}) {
+                int x=second?330:10;
+                var layer=new GroupBox {Text=second?"Rivers":"Roads",Bounds=new Rectangle(x,10,300,140)};
+                var labels=new CheckBox {Text="Show labels",Bounds=new Rectangle(15,30,180,30)};
+                var state=new Label {Bounds=new Rectangle(15,75,230,30)};
+                labels.CheckedChanged+=delegate {
+                    state.Text=layer.Text+(labels.Checked?" visible":" hidden");
+                    if(args[0]=="RegionsDrift") layer.Text="Changed";
+                };
+                layer.Controls.AddRange(new Control[]{labels,state});
+                maps.Controls.Add(layer);
+                var panel=new GroupBox {Text=second?"Canvas":"Timeline",Bounds=new Rectangle(x,10,290,240)};
+                var tools=new GroupBox {Text="Layout",Bounds=new Rectangle(15,30,245,130)};
+                var grid=new CheckBox {Text="Display gridlines",Checked=true,Bounds=new Rectangle(15,25,180,30)};
+                grid.CheckedChanged+=delegate {grid.Text=grid.Checked?"Display gridlines":"Show gridlines";};
+                tools.Controls.Add(grid);
+                panel.Controls.Add(tools);
+                studio.Controls.Add(panel);
+                var region=new GroupBox {Text=second?"East":"West",Bounds=new Rectangle(x,10,290,270)};
+                var catalog=new TreeView {Dock=DockStyle.Fill};
+                catalog.Nodes.Add("Birds").Nodes.Add("Cranes");
+                region.Controls.Add(catalog);
+                archive.Controls.Add(region);
+            }
+        }
         Application.Run(form);
     }
 }

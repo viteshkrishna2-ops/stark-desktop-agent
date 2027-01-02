@@ -170,6 +170,14 @@ def check():
         run("Hide report totals in "+refresh.title,"goal verified")
         drift=launch("Drift")
         run("Show me report totals in "+drift.title,"unconfirmed")
+        regions=launch("Regions")
+        run("Show me Rivers labels on the Maps tab in "+regions.title,"check Show labels")
+        run("In "+regions.title+", verify Rivers visible","1/1 verified")
+        run("Show me labels in "+regions.title,"Several controls")
+        run("Hide Canvas Layout gridlines on the Studio tab in "+regions.title,"uncheck Show gridlines")
+        run("Show me East Birds Cranes on the Archive tab in "+regions.title,"expand Birds / select Cranes")
+        changed=launch("RegionsDrift")
+        run("Show me Rivers labels on the Maps tab in "+changed.title,"unconfirmed")
     finally:
         app.close()
         for proc in processes:
