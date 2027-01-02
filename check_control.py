@@ -125,6 +125,9 @@ def check():
         run("Show me Marsh Herons in "+one.title,"Several controls")
         run("Show me North Marsh Herons in "+one.title,"goal verified")
         run("Show me the overview in "+one.title,"tab Overview")
+        run(a+"verify Coastal route North gate","1/1 verified")
+        run(a+"verify Coastal route South gate","Text not confirmed")
+        run(a+"verify Coastal route North gate then select Reports","0/2 verified")
         result,_=run(a+'select Reports then check Include totals then verify Totals shown then '
             'type "Sample" into Filter then click Next then verify Details ready then verify Local preview',
             "7/7 verified")

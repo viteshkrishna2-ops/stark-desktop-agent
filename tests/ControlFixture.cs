@@ -19,7 +19,15 @@ class ControlFixture : Form {
         }
         var tabs=new TabControl { Dock=DockStyle.Fill };
         form.Controls.Add(tabs);
-        tabs.TabPages.Add("Overview");
+        var overview=new TabPage("Overview") {BackColor=Color.White};
+        tabs.TabPages.Add(overview);
+        overview.Paint+=(sender,e)=>{
+            using(var f=new Font("Arial",26,FontStyle.Regular)) {
+                e.Graphics.DrawString("Coastal route",f,Brushes.Black,50,50);
+                e.Graphics.DrawString("North gate",f,Brushes.Black,50,94);
+                e.Graphics.DrawString("South gate",f,Brushes.Black,50,245);
+            }
+        };
         var report=new TabPage("Reports") { BackColor=Color.White };
         tabs.TabPages.Add(report);
         var trips=new TabPage("Expeditions");

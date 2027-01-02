@@ -267,8 +267,13 @@ partial class ControlUI {
         }
         throw new Pause("Local OCR unavailable.");
     }
+    static Windows.Foundation.Rect LineBounds(OcrLine line) {
+        var bounds=line.Words[0].BoundingRect;
+        foreach(var word in line.Words) bounds.Union(word.BoundingRect);
+        return bounds;
+    }
     // A window-only render, never the desktop. Vision can verify a label only.
-    static bool Visible(Target t,string label) {
+    static string ReadLabel(Target t,string label,bool allowPair) {
         Guard(); Identity(t);
         var root=AutomationElement.FromHandle(t.Handle);
         Require(root.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.IsPasswordProperty,true))==null,
@@ -299,10 +304,28 @@ partial class ControlUI {
                 var result=Await(engine.RecognizeAsync(pixels));
                 Guard(); Identity(t);
                 foreach(var line in result.Lines)
-                    if(Matches(line.Text,label)) return true;
+                    if(Matches(line.Text,label)) return "single";
+                // OCR can estimate slight skew even on a horizontal Windows canvas.
+                if(allowPair && Math.Abs(result.TextAngle.GetValueOrDefault())<=2) {
+                    string match=null;
+                    for(int i=1;i<result.Lines.Count;i++) {
+                        var first=result.Lines[i-1];
+                        var second=result.Lines[i];
+                        if(!String.Equals(first.Text+" "+second.Text,label,StringComparison.OrdinalIgnoreCase)
+                           || first.Words.Count==0 || second.Words.Count==0) continue;
+                        var a=LineBounds(first);
+                        var b=LineBounds(second);
+                        double h=Math.Max(a.Height,b.Height);
+                        if(h<8 || Math.Min(a.Height,b.Height)<0.65*h || Math.Abs(a.X-b.X)>0.5*h ||
+                           b.Y<a.Bottom || b.Y-a.Bottom>h) continue;
+                        Require(match==null,"Multiple matching text blocks. Review manually.");
+                        match=i+"|"+first.Text+"|"+a.ToString()+"|"+b.ToString();
+                    }
+                    return match;
+                }
             }
         }
-        return false;
+        return null;
     }
     static void PauseBriefly() { Guard();Thread.Sleep(60);Guard(); }
     static string Execute(Target t,Step s,int index,Step goal=null) {
@@ -343,7 +366,15 @@ partial class ControlUI {
                 if(e==null) {
                     if(s.verb=="verify" && !attemptedOcr && watch.ElapsedMilliseconds>limit-2300) {
                         attemptedOcr=true;
-                        if(Visible(t,s.label)) return "ocr";
+                        // Two-line evidence is read-only. It cannot unlock another action.
+                        bool standalone=task.steps.Length==1 && container==null && index==0;
+                        string evidence=ReadLabel(t,s.label,standalone);
+                        if(evidence=="single") return "ocr";
+                        if(evidence!=null) {
+                            PauseBriefly();
+                            Require(ReadLabel(t,s.label,true)==evidence,"Text layout changed. Review manually.");
+                            return "ocr";
+                        }
                     }
                     PauseBriefly();continue;
                 }
@@ -379,6 +410,7 @@ partial class ControlUI {
                 PauseBriefly();
             }
         }
+        if(attemptedOcr) throw new Pause("Text not confirmed by accessibility or local OCR. Check the visible wording and layout.");
         throw new Pause(changed==null?"No unique supported match.":"Result unconfirmed. No retry.");
     }
     [MTAThread]
