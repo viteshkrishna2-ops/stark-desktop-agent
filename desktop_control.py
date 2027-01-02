@@ -88,7 +88,10 @@ class Task:
         else:
             lines.append("Use Windows accessibility first. For missing verification text, "
                          "read the approved window image with local OCR in memory.")
-            if len(self.steps)==1 and self.steps[0].verb in ("check","uncheck") and not self.steps[0].tab:
+            first=self.steps[0]
+            terminal=(len(self.steps)==1 or (len(self.steps)==2 and
+                      self.steps[1].verb=="verify" and self.steps[1].target==first.target))
+            if terminal and first.verb in ("check","uncheck") and not first.tab:
                 lines.append("For an unnamed display checkbox, require exact native help and matching local OCR inside its bounds.")
         lines.append("Move the mouse, press a key or change focus to take over. "
                      "Stop cancels remaining actions. Changes already made remain.")
@@ -253,7 +256,8 @@ def run(task,owner,stamp,stop,progress):
                     reports.put(data.decode("ascii",errors="replace").strip())
             finally:
                 reports.put(None)
-        Thread(target=collect,daemon=True).start()
+        reader=Thread(target=collect,daemon=True)
+        reader.start()
         try:
             # Delegate the launcher's foreground permission solely to this child.
             # Windows withdraws it on input. Never force activation or retry a denial.
@@ -301,6 +305,8 @@ def run(task,owner,stamp,stop,progress):
         finally:
             if proc.poll() is None:
                 proc.kill()
+            # Drain the killed helper's pipe before Popen closes it under readline.
+            reader.join(timeout=.5)
     if stop.is_set():
         raise AssistantError("Stopped. Check the last action.")
     if proc.returncode or len(lines)!=count or any(s not in ("changed","already","visible","ocr") for s in lines):

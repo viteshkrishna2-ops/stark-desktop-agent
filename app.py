@@ -8,6 +8,7 @@ from screen import prepare, window_info, check_pointer
 from voice import transcribe, windows_speech
 from runtime import check_model, start_server
 from model_profile import MODEL
+import status_rows
 from navigation import Desktop
 from workflow import Workflow, parse
 from scope import Grant, check_steps, SECONDS
@@ -441,8 +442,11 @@ class DesktopAssistant:
                         return
                     actions = propose_actions(
                         endpoint, model, task, image_png, *frame.model_size,
-                        timeout=timeout_seconds, history=history,
+                        timeout=timeout_seconds, history=history, stop_event=stop_event,
                     )
+                    if status_rows.REQUEST.fullmatch(task.strip()):
+                        self.messages.put(("status_preview", (request_id, actions[0]["text"])))
+                        return
                 actions = [frame.project(a) for a in actions]
                 if not stop_event.is_set():
                     elapsed = time.monotonic() - started_at
@@ -830,6 +834,14 @@ class DesktopAssistant:
                         started_at,
                         self.stop_event,
                     )
+                if kind == "status_preview":
+                    request_id, text = payload
+                    if request_id != self.request_id or self.stop_event.is_set():
+                        continue
+                    self._set_busy(False)
+                    self.proposal.set("Suggested text from captured image: " + text)
+                    self.status.set("Read-only preview. Verify the original. No input requested.")
+                    continue
                 if kind == "proposal":
                     request_id, actions, width, height, elapsed = payload
                     if request_id != self.request_id or self.stop_event.is_set():

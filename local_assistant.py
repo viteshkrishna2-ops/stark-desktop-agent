@@ -7,6 +7,8 @@ import http.client
 import json
 import math
 import re
+import time
+import status_rows
 from model_profile import chat
 import threading
 from urllib.parse import urlsplit
@@ -260,6 +262,7 @@ def propose_actions(
     height: int,
     timeout: float = 15.0,
     history: tuple[str, ...] = (),
+    stop_event=None,
 ) -> list[dict]:
     if "cloud" in model.lower() or "/" in model and "." in model.split("/")[0]:
         raise AssistantError("Choose an installed local model.")
@@ -275,7 +278,10 @@ def propose_actions(
     ):
         raise AssistantError("Timeout must be a positive finite number.")
     host, port = validate_local_endpoint(endpoint)
-    request_body = json.dumps(chat(
+    match = status_rows.REQUEST.fullmatch(task.strip())
+    if not match and re.match(r"(?i)^only propose typing\b", task.strip()):
+        raise AssistantError("Unsupported read-only typing preview. No action proposed.")
+    request = chat(
         {
             "model": model.strip(),
             "stream": False,
@@ -293,11 +299,27 @@ def propose_actions(
                            "continuing, do not repeat completed steps): " + json.dumps(history)
                            if history else "")
                     ),
-                    "images": [base64.b64encode(image_png).decode("ascii")],
+                    "images": [] if match else [base64.b64encode(image_png).decode("ascii")],
                 },
             ],
         }
-    ))
+    )
+    if match:
+        end = time.monotonic() + timeout
+        def check():
+            if stop_event is not None and stop_event.is_set():
+                raise AssistantError("Stopped.")
+            if time.monotonic() >= end:
+                raise TimeoutError("Status check timed out.")
+        check()
+        if history:
+            raise AssistantError("Start a fresh status preview.")
+        wanted = match[1].lower()
+        table = status_rows.read(image_png, wanted, check)
+        status_rows.constrain(request, table, wanted)
+        check()
+        timeout = max(.001, end-time.monotonic())
+    request_body = json.dumps(request)
     connection = http.client.HTTPConnection(host, port, timeout=timeout)
     timed_out = threading.Event()
 
@@ -326,6 +348,9 @@ def propose_actions(
             content = final_content(envelope)
         except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
             raise AssistantError("Local model returned an invalid response.") from exc
+        if match:
+            check()
+            return status_rows.suggestion(table, wanted, content)
         return parse_model_actions(content, width, height)
     except Exception as exc:
         if timed_out.is_set():

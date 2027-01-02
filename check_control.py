@@ -192,6 +192,11 @@ def check():
                             ("CanvasBlank","No unique supported match")]:
             target=launch(name)
             run("In "+target.title+", check Show labels",reason)
+        for name,reason in [("CanvasSequence","2/2 verified"),("CanvasLegend","2/2 verified"),
+                            ("CanvasStale","must agree")]:
+            target=launch(name)
+            label="Show legend" if name=="CanvasLegend" else "Show labels"
+            run("In "+target.title+", check "+label+" then verify "+label+" enabled",reason)
     finally:
         app.close()
         for proc in processes:

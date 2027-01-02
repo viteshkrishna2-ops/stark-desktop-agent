@@ -151,7 +151,10 @@ partial class ControlUI {
         Require(all.Count<=1200,"Too many visible controls.");
         AutomationElement found=null;
         AutomationElement unnamed=null;
-        bool corroborate=task.steps.Length==1 && task.steps[0]==s && container==null &&
+        // Only a terminal, read-only check in the same window may follow.
+        bool terminal=task.steps.Length==1 || (task.steps.Length==2 &&
+            task.steps[1].verb=="verify" && task.steps[1].target==s.target);
+        bool corroborate=terminal && task.steps[0]==s && container==null &&
             (s.verb=="check" || s.verb=="uncheck") && DisplayOption(s.label);
         foreach(AutomationElement e in all) {
             Guard();

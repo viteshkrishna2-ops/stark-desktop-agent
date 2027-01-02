@@ -36,7 +36,13 @@ class ControlFixture : Form {
                     using(var f=new Font("Arial",20))
                         e.Graphics.DrawString(paint,f,Brushes.Black,48,18);
                 };
-                option.CheckedChanged+=delegate {status.Text=help+(option.Checked?" enabled":" disabled");};
+                option.CheckedChanged+=delegate {
+                    status.Text=help+(option.Checked?" enabled":" disabled");
+                    if(args[0]=="CanvasStale") {
+                        paint="Show headers";
+                        option.Invalidate();
+                    }
+                };
                 box.Controls.Add(option);
             }
             box.Controls.Add(status);

@@ -626,6 +626,21 @@ focus, user input or Stop ends the task. Review partial changes before
 trying again. Screens without usable Windows accessibility labels need
 manual control. The explicit commands below remain available.
 
+**In Viewer, check Show labels then verify Show labels enabled** can
+use an unnamed display checkbox when native help and Windows OCR inside
+the control agree. The role, process, group, bounds and toggle state
+must be verifiable. Only a final read-only check in the same window may
+follow this fallback. Rebuild with `build-control.cmd` after updating.
+
+The separate screenshot planner supports a read-only preview such as
+**Only propose typing the name of the enabled layer as text.** Use only
+with a non-sensitive screen. Run `build-scan.cmd` after updating. Windows
+OCR looks for two to eight aligned rows with simple one-word names and
+enabled/disabled or active/inactive statuses. The local model gets only
+numbered states. Stark checks its choice against the OCR result before
+displaying a suggestion. Check the original for recognition errors.
+The preview cannot type or click and is not a Quick Bar command.
+
 ### Local speech timing
 
 After speech begins, Stark can load the configured local Whisper model

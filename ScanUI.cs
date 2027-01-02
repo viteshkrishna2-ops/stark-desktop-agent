@@ -35,7 +35,7 @@ class ScanUI {
         throw new InvalidOperationException();
     }
     [MTAThread]
-    static int Main() {
+    static int Main(string[] args) {
         try {
             if(!BoundMemory()) return 4;
             var engine=OcrEngine.TryCreateFromLanguage(new Language("en-US")) ??
@@ -57,6 +57,22 @@ class ScanUI {
                         writer.DetachStream();
                     }
                     src.Seek(0);
+                    if(args.Length==1 && args[0]=="--words") {
+                        var decoder=Await(BitmapDecoder.CreateAsync(BitmapDecoder.PngDecoderId,src));
+                        if(decoder.PixelWidth>2048 || decoder.PixelHeight>2048) return 3;
+                        using(var pixels=Await(decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Premultiplied))) {
+                            var result=Await(engine.RecognizeAsync(pixels));
+                            if(Math.Abs(result.TextAngle.GetValueOrDefault())>2) return 3;
+                            int count=0;
+                            foreach(var line in result.Lines) foreach(var word in line.Words) {
+                                if(++count>150 || word.Text.Length>80) return 3;
+                                var r=word.BoundingRect;
+                                Console.WriteLine("{0} {1} {2} {3} {4}",(int)r.X,(int)r.Y,(int)r.Width,(int)r.Height,
+                                    Convert.ToBase64String(Encoding.UTF8.GetBytes(word.Text)));
+                            }
+                        }
+                        return 0;
+                    }
                     var pdf=Await(PdfDocument.LoadFromStreamAsync(src));
                     if(pdf.IsPasswordProtected || pdf.PageCount<1 || pdf.PageCount>3) return 3;
                     int total=0;
