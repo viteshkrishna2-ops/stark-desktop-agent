@@ -181,6 +181,17 @@ def check():
         run("Show me East Birds Cranes on the Archive tab in "+regions.title,"expand Birds / select Cranes")
         changed=launch("RegionsDrift")
         run("Show me Rivers labels on the Maps tab in "+changed.title,"unconfirmed")
+        canvas=launch("Canvas")
+        prefix="In "+canvas.title+", "
+        run(prefix+"check Show labels","1/1 verified")
+        run(prefix+"verify Show labels enabled","1/1 verified")
+        run(prefix+"check Show labels","already")
+        run(prefix+"uncheck Show labels","1/1 verified")
+        run(prefix+"verify Show labels disabled","1/1 verified")
+        for name,reason in [("CanvasTwin","Several unnamed"),("CanvasConflict","must agree"),
+                            ("CanvasBlank","No unique supported match")]:
+            target=launch(name)
+            run("In "+target.title+", check Show labels",reason)
     finally:
         app.close()
         for proc in processes:

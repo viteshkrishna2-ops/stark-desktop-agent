@@ -88,6 +88,8 @@ class Task:
         else:
             lines.append("Use Windows accessibility first. For missing verification text, "
                          "read the approved window image with local OCR in memory.")
+            if len(self.steps)==1 and self.steps[0].verb in ("check","uncheck") and not self.steps[0].tab:
+                lines.append("For an unnamed display checkbox, require exact native help and matching local OCR inside its bounds.")
         lines.append("Move the mouse, press a key or change focus to take over. "
                      "Stop cancels remaining actions. Changes already made remain.")
         return "\n".join(lines)

@@ -28,6 +28,7 @@ partial class ControlUI {
         public string verb,label,value,tab,branch;
         internal ControlType role;
         internal string pinned;
+        internal string visualIdentity;
     }
     public class TaskSpec { public Target[] windows; public Step[] steps; public long owner; public uint stamp; }
     #pragma warning restore 0649
@@ -45,6 +46,10 @@ partial class ControlUI {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder text,int n);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd,out RECT rc);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out RECT rc);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd,ref POINT origin);
+    [DllImport("user32.dll")] static extern bool PhysicalToLogicalPointForPerMonitorDPI(IntPtr hwnd,ref POINT point);
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int x,y; }
     [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr child);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,StringBuilder name,int size);
@@ -145,10 +150,18 @@ partial class ControlUI {
         Guard();
         Require(all.Count<=1200,"Too many visible controls.");
         AutomationElement found=null;
+        AutomationElement unnamed=null;
+        bool corroborate=task.steps.Length==1 && task.steps[0]==s && container==null &&
+            (s.verb=="check" || s.verb=="uncheck") && DisplayOption(s.label);
         foreach(AutomationElement e in all) {
             Guard();
             var info=e.Current;
             Require(!info.IsPassword,"Password control present. Use manual review.");
+            if(corroborate && info.ControlType==ControlType.CheckBox && info.ProcessId==t.pid &&
+               String.IsNullOrWhiteSpace(info.Name) && String.Equals(info.HelpText,s.label,StringComparison.OrdinalIgnoreCase)) {
+                Require(unnamed==null,"Several unnamed checkboxes match. Review manually.");
+                unnamed=e;
+            }
             if(!Supports(info.ControlType,s) || (s.role!=null && s.role!=info.ControlType) ||
                 info.ProcessId!=t.pid || !info.IsEnabled ||
                 info.IsOffscreen || !Matches(info.Name,s.label)) continue;
@@ -165,6 +178,19 @@ partial class ControlUI {
             Require(found==null,"Ambiguous control label.");
             found=e;
         }
+        if(unnamed!=null) {
+            Require(found==null,"Ambiguous control label.");
+            Windows.Foundation.Rect region;
+            string key=CheckboxIdentity(t,s,unnamed,out region);
+            Require(s.visualIdentity==null || s.visualIdentity==key,"Checkbox context changed. No retry.");
+            bool before=Done(unnamed,s);
+            Require(ReadLabel(t,s.label,false,region)=="single","Native help and visible checkbox text must agree. No retry.");
+            Require(CheckboxIdentity(t,s,unnamed,out region)==key && Done(unnamed,s)==before,
+                    "Checkbox changed during verification. No retry.");
+            s.visualIdentity=key;
+            return unnamed;
+        }
+        Require(s.visualIdentity==null,"Unnamed checkbox changed. No retry.");
         if(found!=null && s.pinned!=null) Require(Id(found)==s.pinned,"Planned control changed.");
         return found;
     }
@@ -228,10 +254,39 @@ partial class ControlUI {
             typed+=key;
         }
     }
+    static string CheckboxIdentity(Target t,Step s,AutomationElement e,out Windows.Foundation.Rect region) {
+        Guard(); Identity(t);
+        var info=e.Current;
+        var parent=TreeWalker.ControlViewWalker.GetParent(e);
+        var h=new IntPtr(info.NativeWindowHandle);
+        var r=info.BoundingRectangle;
+        var origin=new POINT();
+        RECT actual;
+        Require(parent!=null && parent.Current.ControlType==ControlType.Group &&
+            parent.Current.ProcessId==t.pid && parent.Current.IsEnabled && !parent.Current.IsOffscreen &&
+            Eligible(parent.Current.Name) && parent.Current.BoundingRectangle.Contains(r) &&
+            info.ProcessId==t.pid && info.ControlType==ControlType.CheckBox && info.IsEnabled &&
+            !info.IsOffscreen && !info.IsPassword && String.IsNullOrWhiteSpace(info.Name) &&
+            String.Equals(info.HelpText,s.label,StringComparison.OrdinalIgnoreCase) &&
+            IsChild(t.Handle,h) && IsWindowVisible(h) && IsWindowEnabled(h) &&
+            GetWindowRect(h,out actual) && actual.left==r.Left && actual.top==r.Top &&
+            actual.right==r.Right && actual.bottom==r.Bottom &&
+            r.Width>0 && r.Height>0 && ClientToScreen(t.Handle,ref origin),"Cannot establish native checkbox context.");
+        // UIA reports physical pixels. PrintWindow paints in the target's DPI context.
+        var tl=new POINT{x=(int)r.Left,y=(int)r.Top};
+        var br=new POINT{x=(int)r.Right,y=(int)r.Bottom};
+        Require(PhysicalToLogicalPointForPerMonitorDPI(t.Handle,ref tl) &&
+                PhysicalToLogicalPointForPerMonitorDPI(t.Handle,ref br) &&
+                PhysicalToLogicalPointForPerMonitorDPI(t.Handle,ref origin),"Cannot map native checkbox bounds.");
+        region=new Windows.Foundation.Rect(tl.x-origin.x,tl.y-origin.y,br.x-tl.x,br.y-tl.y);
+        return Id(e)+"|"+h+"|"+r+"|"+region+"|"+Id(parent)+"|"+parent.Current.Name+"|"+parent.Current.BoundingRectangle;
+    }
     static void Act(Target t,Step s,AutomationElement e) {
         Identity(t);
+        Windows.Foundation.Rect region;
         Require(e.Current.ProcessId==t.pid && Supports(e.Current.ControlType,s) && !e.Current.IsPassword && e.Current.IsEnabled &&
-                !e.Current.IsOffscreen && Matches(e.Current.Name,s.label),"The control changed.");
+                !e.Current.IsOffscreen && (s.visualIdentity==null ? Matches(e.Current.Name,s.label) :
+                    CheckboxIdentity(t,s,e,out region)==s.visualIdentity),"The control changed.");
         Guard();
         switch(s.verb) {
             case "focus": e.SetFocus();break;
@@ -273,7 +328,7 @@ partial class ControlUI {
         return bounds;
     }
     // A window-only render, never the desktop. Vision can verify a label only.
-    static string ReadLabel(Target t,string label,bool allowPair) {
+    static string ReadLabel(Target t,string label,bool allowPair,Windows.Foundation.Rect? region=null) {
         Guard(); Identity(t);
         var root=AutomationElement.FromHandle(t.Handle);
         Require(root.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.IsPasswordProperty,true))==null,
@@ -303,6 +358,32 @@ partial class ControlUI {
             using(var pixels=Await(decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Premultiplied))) {
                 var result=Await(engine.RecognizeAsync(pixels));
                 Guard(); Identity(t);
+                if(region.HasValue) {
+                    var box=region.Value;
+                    if(box.X<0 || box.Y<0 || box.Right>rect.right || box.Bottom>rect.bottom) return null;
+                    int hits=0;
+                    foreach(var line in result.Lines) {
+                        if(line.Words.Count==0) continue;
+                        var bounds=LineBounds(line);
+                        if(box.Right<=bounds.Left || box.Bottom<=bounds.Top || box.Left>=bounds.Right || box.Top>=bounds.Bottom) continue;
+                        var caption=new StringBuilder();
+                        for(int wi=0;wi<line.Words.Count;wi++) {
+                            var word=line.Words[wi];
+                            var r=word.BoundingRect;
+                            // Windows OCR can attach the leading square to the caption.
+                            if(wi==0 && word.Text.Length==1 && Math.Abs(r.Left-box.Left)<=4 &&
+                               Math.Abs(r.Width-r.Height)<=5 && r.Width<=box.Height/3 &&
+                               Math.Abs(r.Top+r.Height/2-box.Top-box.Height/2)<=5) continue;
+                            if(box.Left>r.Left || box.Top>r.Top || box.Right<r.Right || box.Bottom<r.Bottom) return null;
+                            if(caption.Length!=0) caption.Append(' ');
+                            caption.Append(word.Text);
+                        }
+                        if(caption.Length==0) continue;
+                        if(!String.Equals(caption.ToString(),label,StringComparison.OrdinalIgnoreCase)) return null;
+                        hits++;
+                    }
+                    return hits==1?"single":null;
+                }
                 foreach(var line in result.Lines)
                     if(Matches(line.Text,label)) return "single";
                 // OCR can estimate slight skew even on a horizontal Windows canvas.

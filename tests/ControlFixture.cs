@@ -21,6 +21,27 @@ class ControlFixture : Form {
         form.Controls.Add(tabs);
         var overview=new TabPage("Overview") {BackColor=Color.White};
         tabs.TabPages.Add(overview);
+        if(args[0].StartsWith("Canvas")) {
+            var box=new GroupBox {Text="Map layers",Bounds=new Rectangle(285,30,380,290)};
+            var status=new Label {AutoSize=true,Location=new Point(28,233)};
+            foreach(int y in new[]{40,135}) {
+                string help=y==40 || args[0]=="CanvasTwin"?"Show labels":"Show legend";
+                string paint=y==40 && args[0]=="CanvasConflict"?"Show headers":help;
+                var option=new CheckBox {AccessibleName="",Bounds=new Rectangle(20,y,320,70)};
+                if(args[0]!="CanvasBlank") {
+                    option.AccessibleDescription=help;
+                    option.QueryAccessibilityHelp+=(sender,e)=>e.HelpString=help;
+                }
+                option.Paint+=(sender,e)=>{
+                    using(var f=new Font("Arial",20))
+                        e.Graphics.DrawString(paint,f,Brushes.Black,48,18);
+                };
+                option.CheckedChanged+=delegate {status.Text=help+(option.Checked?" enabled":" disabled");};
+                box.Controls.Add(option);
+            }
+            box.Controls.Add(status);
+            overview.Controls.Add(box);
+        }
         overview.Paint+=(sender,e)=>{
             using(var f=new Font("Arial",26,FontStyle.Regular)) {
                 e.Graphics.DrawString("Coastal route",f,Brushes.Black,50,50);
