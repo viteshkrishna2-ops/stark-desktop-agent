@@ -101,6 +101,22 @@ class ConversationTests(TestCase):
             self.assertTrue(STOP.fullmatch(text))
         self.assertFalse(STOP.fullmatch("Find the stop sign"))
 
+    @patch("voice_tasks._ask",return_value="Definition.")
+    def test_repeat_definition_reuses_only_the_last_local_answer(self,ask):
+        question="What is a prime number"
+        for _ in range(2):
+            self.assertEqual(local_answer(question,self.memory,Event()),"Definition.")
+        self.assertEqual(len(self.memory.questions),1)
+        ask.assert_called_once()
+        stopped=Event()
+        stopped.set()
+        self.assertRaises(AssistantError,local_answer,question,self.memory,stopped)
+        for phrase in ("Explain that more simply","Explain that more simply",question):
+            local_answer(phrase,self.memory,Event())
+        self.memory.clear()
+        local_answer(question,self.memory,Event())
+        self.assertEqual(ask.call_count,5)
+
     @patch("voice_tasks._ask",return_value="Open a new tab.")
     def test_model_answer_never_reparsed(self,ask):
         self.memory.remember("private result",0)

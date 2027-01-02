@@ -144,6 +144,13 @@ def _ask(text,questions,stop):
 
 
 def local_answer(text,memory,stop):
+    if stop.is_set():
+        raise AssistantError("Stopped.")
+    # Reuse only the last identical definition in this conversation. A repeat
+    # should not evict the previous exchange or alter the model's lease.
+    if (memory.questions and memory.questions[-1][0]==text and
+            re.fullmatch(r"(?i)(?:what is an?|define) [a-z][a-z-]*(?: [a-z][a-z-]*){0,4}",text)):
+        return memory.questions[-1][1]
     # A slow loopback server must not hold the microphone, launcher or Stop.
     from concurrent.futures import Future
     reply=Future()
