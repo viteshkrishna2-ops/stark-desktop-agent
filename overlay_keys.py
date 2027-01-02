@@ -89,8 +89,11 @@ def attach(launcher,keys):
                         code = keys.errors.get(name)
                         reason = "already in use" if code==1409 else f"Windows error {code}"
                         labels.append(chord+" "+reason)
-                hint = "Open Stark first. Minimize to keep keys active." if len(value)==2 else "Use Alt+Tab and Stop. Close duplicate copies and reopen."
+                hint = "Quick Bar × hides. Closing the HUD quits and releases keys." if len(value)==2 else "Use Alt+Tab and Stop. Close duplicate copies and reopen."
                 launcher.shortcuts.set("    ".join(labels)+"\\n"+hint)
+                ready = getattr(launcher,"on_hotkeys_ready",None)
+                if callable(ready):
+                    ready(value)
             else:
                 dispatch(launcher,action)
         launcher.root.after(60,poll)

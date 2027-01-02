@@ -7,8 +7,30 @@ from unittest.mock import Mock,patch
 from tests.test_workflow import Fake
 from tests.test_window_tasks import FakeWindows
 from task_run import AssistantError, eligible, run_task, spoken
-from unified import Plan,plan
-from overlay_keys import dispatch
+from unified import Launcher,Plan,plan
+from overlay_keys import attach,dispatch
+from queue import Queue
+
+
+class ShortcutChecks(TestCase):
+    def test_hide_requires_registered_summon(self):
+        for active in [(), ("stop",), ("summon",), ("summon","stop")]:
+            with self.subTest(active=active):
+                app = Mock(closed=False)
+                app.on_hotkeys_ready = lambda keys: Launcher.on_hotkeys_ready(app,keys)
+                keys = SimpleNamespace(events=Queue(),errors={"summon":1409,"stop":1409})
+                keys.events.put(("ready",active))
+                attach(app,keys)
+                hint = app.quick_bar.placeholder.configure.call_args.kwargs["text"]
+                self.assertEqual("K unavailable" in hint,"stop" not in active)
+                self.assertEqual("J unavailable" in hint,"summon" not in active)
+                Launcher.dismiss_quick_bar(app)
+                app.stop.assert_called_once()
+                if "summon" in active:
+                    app.root.withdraw.assert_called_once()
+                else:
+                    app.root.withdraw.assert_not_called()
+                    app.set_settings.assert_called_once_with(True)
 
 
 class Document(Fake):

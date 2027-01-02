@@ -2,12 +2,21 @@
 
 **Start here.** Double-click **Start-Stark-Unified.cmd** in this folder.
 The desktop shortcut **Stark** opens this same launcher. Open it first.
-Keep one copy running. Closing it releases both global shortcuts. The console can be
+Keep one copy running. The console can be
 minimized. The **Quick Bar** opens with the mic off. Type a goal and
 press Enter or select the microphone to expand the JARVIS HUD. Drag the
 bar by its edge to save its position locally. **Ctrl+,** or **Ctrl+M**
 opens Settings, also available from the gear on the expanded HUD.
-Settings shows which shortcuts Windows accepted.
+Wait for the Quick Bar to show which shortcuts Windows accepted. **Esc** or
+**×** on the Quick Bar stops and hides it. **Ctrl+Shift+J** brings it back.
+Minimizing the expanded HUD keeps the keys active. Closing the HUD or console
+quits Stark and releases the keys. Double-click Stark again after quitting
+or restarting Windows. The shortcuts cannot launch a stopped process.
+
+If a key says **unavailable**, press **Ctrl+,** for the Windows status.
+Use the visible Stop button if K is unavailable. If J is unavailable,
+dismissing the Quick Bar opens Settings instead of hiding Stark. Check for
+another running copy or a conflicting shortcut, then reopen Stark.
 
 - **Ctrl+Shift+J** brings the overlay forward. **Ctrl+Shift+K** requests Stop
   even while another app has focus. **Esc** stops when Stark has focus.

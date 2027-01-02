@@ -602,6 +602,7 @@ class Launcher:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.sync_visual_state()
         self._expand_after = None
+        self.summon_ready = False
         self.quick_bar = QuickBar(
             root,
             self.goal,
@@ -609,6 +610,7 @@ class Launcher:
             self.primary_mic_action,
             self.dismiss_quick_bar,
             scale=s,
+            placeholder="Checking Windows shortcuts…",
         )
         self.timer = root.after(60, self.poll)
 
@@ -642,11 +644,24 @@ class Launcher:
         if step + 1 < len(alphas):
             self._expand_after = self.root.after(22, self._animate_expand, step + 1)
 
+    def on_hotkeys_ready(self, registered):
+        self.summon_ready = "summon" in registered
+        summon = "J summon" if self.summon_ready else "J unavailable"
+        stop = "K stop" if "stop" in registered else "K unavailable"
+        hint = "× hides" if self.summon_ready else "Ctrl+, details"
+        self.quick_bar.placeholder.configure(text=f"Ctrl+Shift   {summon}  ·  {stop}  ·  {hint}")
+
     def dismiss_quick_bar(self):
         """Close the Quick Bar safely, cancelling any active work."""
         self.stop()
-        if not self.closed:
+        if self.closed:
+            return
+        if self.summon_ready:
             self.root.withdraw()
+        else:
+            # A withdrawn borderless window has no taskbar restore path.
+            self.set_settings(True)
+            self.status.set("Summon unavailable. Minimize to keep Stark open or close this window to quit.")
 
     def on_summon(self):
         """Summon via Ctrl+Shift+J: show Quick Bar when idle, or focus active HUD."""
