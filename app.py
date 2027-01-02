@@ -7,6 +7,7 @@ import sys
 from screen import prepare, window_info, check_pointer
 from voice import transcribe, windows_speech
 from runtime import check_model, start_server
+from model_profile import MODEL
 from navigation import Desktop
 from workflow import Workflow, parse
 from scope import Grant, check_steps, SECONDS
@@ -143,7 +144,7 @@ class DesktopAssistant:
         settings.columnconfigure(1,weight=1)
         for i,(key,label,value) in enumerate([
             ("endpoint","Loopback URL","http://localhost:11434"),
-            ("model","Vision model","qwen2.5vl:3b"),
+            ("model","Vision model",MODEL),
             ("timeout","Timeout (s)",str(MODEL_TIMEOUT_DEFAULT_SECONDS))]):
             ttk.Label(settings,text=label).grid(row=i,column=0,sticky="w",padx=4)
             entry = ttk.Entry(settings)

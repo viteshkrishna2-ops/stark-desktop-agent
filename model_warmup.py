@@ -10,6 +10,7 @@ import time
 import psutil
 
 from runtime import check_model
+from model_profile import chat
 from web_plan import AssistantError, ENDPOINT, MODEL
 
 MIB=1024**2
@@ -103,8 +104,8 @@ def prepare(stop,notify):
             return "model state changed"
         notify("loading locally")
         start=time.monotonic()
-        result=local_json("/api/chat",stop,{"model":MODEL,"messages":[],"stream":False,
-                                          "keep_alive":KEEP_ALIVE})
+        result=local_json("/api/chat",stop,chat({"model":MODEL,"messages":[],"stream":False,
+                                               "keep_alive":KEEP_ALIVE}))
         if (result.get("done") is not True or
                 not any(m["name"]==MODEL for m in local_json("/api/ps",stop)["models"])):
             return "load unconfirmed"

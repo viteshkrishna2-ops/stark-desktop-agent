@@ -4,6 +4,9 @@ from typing import Protocol
 from threading import Lock
 from types import SimpleNamespace
 import http.client
+from local_assistant import final_content
+from model_profile import chat
+from runtime import check_model
 import json
 import re
 from task_run import Limit, eligible
@@ -104,16 +107,20 @@ def _select(goal, labels, port):
                    "Each numbered option is a complete operation. Include all requested window changes. "
                    "No repeats. Return [] if unsupported or ambiguous."},
                    {"role":"user","content":json.dumps([goal,dict(enumerate(labels))])}]}
+    # Avoid reloading the voice model for a short plan. Keep full context for larger menus.
+    if len(payload["messages"][1]["content"]) <= 1200:
+        payload["options"]["num_ctx"] = 2048
+    check_model(f"http://127.0.0.1:{port}",MODEL)
     conn = http.client.HTTPConnection("127.0.0.1",port,timeout=30)
     try:
-        conn.request("POST","/api/chat",json.dumps(payload),{"Content-Type":"application/json"})
+        conn.request("POST","/api/chat",json.dumps(chat(payload)),{"Content-Type":"application/json"})
         response = conn.getresponse()
         require(response.status==200)
         raw = response.read(32769)
         require(len(raw)<=32768)
         data = json.loads(raw)
         require(data.get("done") is True and not data["message"].get("tool_calls"))
-        return json.loads(data["message"]["content"])
+        return json.loads(final_content(data))
     finally:
         conn.close()
 

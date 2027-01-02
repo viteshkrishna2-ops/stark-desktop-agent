@@ -28,6 +28,7 @@ from note_transfer import lookup_request
 from web_plan import AssistantError, Choice, View, choose, SENSITIVE, INJECTION, validate_url
 from runtime import start_server
 from model_warmup import Warmup
+import model_profile
 from task_run import eligible, spoken, run_task
 from dialogue import Dialogue, ASK_RESULT
 from stark_ui import (
@@ -569,6 +570,12 @@ class Launcher:
             font=("Segoe UI", 8),
         )
         self.ollama_button.pack(side="left")
+        self.model_button = button(
+            adv_sys, self.model_label(), self.switch_model,
+            COLORS["surface"], COLORS["text_dim"], border=COLORS["border"],
+            hover=COLORS["hover"], padx=7, pady=3, font=("Segoe UI", 8),
+        )
+        self.model_button.pack(side="left", padx=px(s, 4))
         self.warm_note = tk.StringVar()
         tk.Label(
             adv_sys,
@@ -1038,6 +1045,25 @@ class Launcher:
             self.warm_button.configure(text="Warm-up · "+("On" if state[0] else "Off"),
                                        fg=COLORS["mint"] if state[0] else COLORS["text_muted"])
             self.warm_note.set(state[1] or "Load on demand")
+
+    def model_label(self):
+        model = model_profile.selected()
+        prefix = "Model" if model == model_profile.MODEL else "Next start"
+        return prefix + " · " + model_profile.NAMES[model]
+
+    def switch_model(self):
+        current = model_profile.selected()
+        target = model_profile.QWEN if current == model_profile.BONSAI else model_profile.BONSAI
+        try:
+            model_profile.save(target)
+        except OSError:
+            self.status.set("Could not save the local model preference.")
+            return
+        self.model_button.configure(text=self.model_label())
+        if target == model_profile.MODEL:
+            self.status.set("Keeping " + target + ".")
+        else:
+            self.status.set("Quit and reopen Stark to use " + target + ". Install it in Ollama first.")
 
     def toggle_warmup(self):
         self.warmup.configure(not self.warmup.on)

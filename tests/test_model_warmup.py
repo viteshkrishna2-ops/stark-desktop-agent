@@ -44,7 +44,7 @@ class WarmupTests(unittest.TestCase):
         self.assertEqual([x.args[:2] for x in requests],[("GET","/api/ps"),("GET","/api/ps"),
                                                        ("POST","/api/chat"),("GET","/api/ps")])
         self.assertEqual(json.loads(requests[2].args[2]),
-                         {"model":warm.MODEL,"messages":[],"stream":False,"keep_alive":"3m"})
+                         warm.chat({"model":warm.MODEL,"messages":[],"stream":False,"keep_alive":"3m"}))
 
     def test_no_displacement_or_lease_extension(self):
         for value in (READY,{"models":[{"name":"other"}]},None):

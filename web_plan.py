@@ -1,6 +1,8 @@
 """Semantic browser planner. The model can only select one locally constructed option."""
 from dataclasses import dataclass
 import http.client
+from local_assistant import final_content
+from model_profile import MODEL, chat
 import ipaddress
 import json
 import re
@@ -11,7 +13,6 @@ from urllib.parse import urlsplit
 from local_assistant import AssistantError
 from runtime import check_model
 
-MODEL = "qwen2.5vl:3b"
 ENDPOINT = "http://127.0.0.1:11434"
 LIMIT = 12
 SENSITIVE = re.compile(r"(?i)pass(?:word|code)|secret|token|credit|debit|card|pin\b|otp|bank|login|"
@@ -177,7 +178,7 @@ def choose(goal, view, choices, history, stop, port=11434, *, live=False, timing
                 "If none answers the question choose No confident match.")
     conn = http.client.HTTPConnection("127.0.0.1",port,timeout=60)
     try:
-        conn.request("POST","/api/chat",json.dumps(body),{"Content-Type":"application/json"})
+        conn.request("POST","/api/chat",json.dumps(chat(body)),{"Content-Type":"application/json"})
         response = conn.getresponse()
         raw = response.read(65537)
         if response.status != 200 or len(raw)>65536 or stop.is_set():
@@ -191,7 +192,7 @@ def choose(goal, view, choices, history, stop, port=11434, *, live=False, timing
             for field in ("load_duration","prompt_eval_duration","eval_duration","prompt_eval_count"):
                 if type(envelope.get(field)) is int:
                     timings[field]=envelope[field]
-        answer = json.loads(envelope["message"]["content"],object_pairs_hook=unique)
+        answer = json.loads(final_content(envelope),object_pairs_hook=unique)
         if (type(answer)!=dict or set(answer)!={"choice"} or type(answer["choice"])!=int
                 or not 0<=answer["choice"]<len(choices)):
             raise AssistantError("Invalid planner response.")

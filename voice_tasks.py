@@ -3,6 +3,8 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
 import http.client
+from local_assistant import final_content
+from model_profile import chat
 import json
 import operator
 import re
@@ -129,12 +131,12 @@ def _ask(text,questions,stop):
     try:
         if stop.is_set():
             raise AssistantError("Stopped.")
-        conn.request("POST","/api/chat",json.dumps(body),{"Content-Type":"application/json"})
+        conn.request("POST","/api/chat",json.dumps(chat(body)),{"Content-Type":"application/json"})
         response=conn.getresponse()
         if response.status!=200:
             raise AssistantError("Local model unavailable.")
         data=json.loads(response.read(32768))
-        answer=" ".join(data["message"]["content"].split())[:300]
+        answer=" ".join(final_content(data).split())[:300]
         if not answer or stop.is_set() or INJECTION.search(answer) or PRIVATE.search(answer):
             raise AssistantError("No safe answer.")
         return answer

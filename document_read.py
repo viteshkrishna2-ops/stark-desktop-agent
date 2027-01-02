@@ -5,6 +5,8 @@ from ctypes import wintypes as w
 from dataclasses import dataclass, field
 import hashlib
 import http.client
+from local_assistant import final_content
+from model_profile import chat
 import json
 import os
 from pathlib import Path
@@ -209,12 +211,12 @@ def select(rows):
     try:
         # Never pass selected document content to a model configured for a remote host.
         check_model(ENDPOINT,MODEL)
-        conn.request("POST","/api/chat",json.dumps(payload),{"Content-Type":"application/json"})
+        conn.request("POST","/api/chat",json.dumps(chat(payload)),{"Content-Type":"application/json"})
         response=conn.getresponse()
         if response.status!=200:
             raise ValueError()
         reply=json.loads(response.read(8192))
-        selected=json.loads(reply["message"]["content"])
+        selected=json.loads(final_content(reply))
         if not reply["done"] or not isinstance(selected,list):
             raise ValueError()
         return selected

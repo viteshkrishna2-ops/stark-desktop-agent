@@ -6,6 +6,8 @@ import base64
 import http.client
 import json
 import math
+import re
+from model_profile import chat
 import threading
 from urllib.parse import urlsplit
 
@@ -68,6 +70,18 @@ another, separate them with a space. To replace a whole document, select all wit
 
 class AssistantError(ValueError):
     """Raised when an endpoint or model response is not safe to use."""
+
+
+def final_content(reply):
+    """Use only the final answer. Never pass tool calls or reasoning to consumers."""
+    message = reply.get("message") if isinstance(reply, dict) else None
+    text = message.get("content") if isinstance(message, dict) else None
+    if (not isinstance(text, str) or not text.strip() or message.get("tool_calls")
+            or reply.get("done", True) is not True
+            or reply.get("done_reason", "stop") != "stop"
+            or re.search(r"<\s*/?\s*(?:think|thinking|reasoning)\b", text, re.I)):
+        raise AssistantError("Local model did not return a complete final answer.")
+    return text
 
 
 def validate_local_endpoint(endpoint: str) -> tuple[str, int]:
@@ -261,7 +275,7 @@ def propose_actions(
     ):
         raise AssistantError("Timeout must be a positive finite number.")
     host, port = validate_local_endpoint(endpoint)
-    request_body = json.dumps(
+    request_body = json.dumps(chat(
         {
             "model": model.strip(),
             "stream": False,
@@ -283,7 +297,7 @@ def propose_actions(
                 },
             ],
         }
-    )
+    ))
     connection = http.client.HTTPConnection(host, port, timeout=timeout)
     timed_out = threading.Event()
 
@@ -309,7 +323,7 @@ def propose_actions(
             raise AssistantError("Local model response is too large.")
         try:
             envelope = json.loads(body.decode("utf-8"))
-            content = envelope["message"]["content"]
+            content = final_content(envelope)
         except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
             raise AssistantError("Local model returned an invalid response.") from exc
         return parse_model_actions(content, width, height)

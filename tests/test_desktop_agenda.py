@@ -151,12 +151,16 @@ class DesktopAgendaTests(TestCase):
         p = self.plan("Maximize Calculator",["launch calculator","maximize calculator"])
         self.assertEqual(len(p.run(p.preview,True,Mock()).verified),1)
 
+    @patch("desktop_agenda.check_model", return_value=100)
     @patch("desktop_agenda.http.client.HTTPConnection")
-    def test_local_transport(self,connection):
+    def test_local_transport(self,connection,check):
         response = connection.return_value.getresponse.return_value
         response.status = 200
         response.read.return_value = json.dumps({"done":True,"message":{"content":"[0]"}}).encode()
         self.assertEqual(ollama("Open Calculator",["launch calculator"]),[0])
+        check.assert_called_once()
+        body = json.loads(connection.return_value.request.call_args.args[2])
+        self.assertEqual(body["options"]["num_ctx"], 2048)
         connection.assert_called_once_with("127.0.0.1",11434,timeout=30)
         response.read.return_value = b'{"done":true,"message":{"content":"[0]","tool_calls":[1]}}'
         with self.assertRaises(AssistantError):

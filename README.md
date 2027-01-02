@@ -421,6 +421,22 @@ down a bit and return to my first tab then verify the page contains The
 Python Standard Library”. Review the library suggestion, then approve the
 remaining routine steps if the observed target is correct.
 
+### Local model selection
+
+Qwen (`qwen2.5vl:3b`) remains the default. To try Bonsai, install it once
+with `ollama pull bonsai-2:9b` in a compatible Ollama installation.
+In the launcher’s advanced controls next to **Start Ollama**, click
+**Model · Qwen**. Check **Next start · Bonsai**, quit Stark and reopen
+the same shortcut. Click again to switch back to Qwen on the next start.
+Stark stores only the model tag in `%LOCALAPPDATA%\Stark\model.txt`.
+Changing it does not start a download, enable warm-up or switch a live task.
+If a model is missing, install it yourself or switch back and restart.
+
+Bonsai uses local chat with thinking disabled. Stark reads final answers only
+and rejects tool calls and incomplete replies. Image and page text remain
+untrusted. Review proposals before acting. A larger parameter count does
+not guarantee more accurate answers or faster responses on your computer.
+
 ### Optional Ollama warm-up
 
 Use **Ollama warm-up** on the main launcher to switch between **Off** (the
