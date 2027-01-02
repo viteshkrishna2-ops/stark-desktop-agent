@@ -12,6 +12,8 @@ from tkinter import ttk
 import document_read as documents
 import research
 import desktop_control
+import chrome_launch
+import voice_tasks
 from discovery import Search
 from command_language import direct_launch, request, spoken_draft
 from note_draft import Draft, Excerpt, parse_draft, run as run_draft
@@ -71,6 +73,9 @@ def plan(goal, stop, port=11434, planner=choose):
     goal = goal.strip()
     if stop.is_set() or not goal or len(goal)>600 or not goal.isprintable():
         raise AssistantError("Enter one short task on a single line.")
+    launch=chrome_launch.parse_launch(goal)
+    if launch:
+        return launch
     if SENSITIVE.search(goal) or INJECTION.search(goal):
         raise AssistantError("Sensitive or consequential task. Use manual review outside this launcher.")
     literals = re.findall(r'"([^"]*)"', goal)
@@ -151,6 +156,8 @@ class Launcher:
     def __init__(self, root,*,warmup=None):
         self.root = root
         self.closed = False
+        self.chrome_closed=threading.Event()
+        self.typed_memory=voice_tasks.Memory()
         self.warmup=warmup if warmup is not None else Warmup()
         self.events = queue.Queue()
         self.cancel = threading.Event()
@@ -908,6 +915,7 @@ class Launcher:
         if self.closed:
             return
         self.closed=True
+        self.chrome_closed.set()
         self.root.after_cancel(self.timer)
         self.stop()
         self.root.destroy()
@@ -1036,6 +1044,7 @@ class Launcher:
         self.show_warmup()
 
     def stop(self,*,keep_warm=False):
+        self.typed_memory.clear()
         if self.session_panel.active:
             self.session_panel.end()
         self.session_panel.show_mic("off")
@@ -1150,6 +1159,18 @@ class Launcher:
             if not follow and ASK_RESULT.fullmatch(raw.strip()):
                 self.status.set(goal)
                 return
+            landing=chrome_launch.parse_launch(goal) if not follow else None
+            if landing:
+                self.dialogue.set_goal(goal)
+                self.pending=landing
+                self.note_deadline=time.monotonic()+90
+                self.status.set(landing.review())
+                self.run_button.configure(text="Open Chrome")
+                self.run_button.pack(side="left",pady=(8,0))
+                self._fit_height()
+                return
+            if not follow and re.match(r"(?i)^(open|launch|start|visit|go to) (?:google )?chrome\b",request(goal)):
+                raise AssistantError("Choose one known destination. Try Open Chrome and open Python docs. Nothing opened.")
             study=follow or desktop_control.plan(goal) or research.parse(goal)
         except AssistantError as exc:
             self.status.set(str(exc))
@@ -1183,6 +1204,22 @@ class Launcher:
         if browser:
             self.open(browser)
             return
+        action=None
+        if not re.search(r"(?i)\b(?:calculator|calculate|compute)\b|https?://",goal):
+            # Reuse the conversational rules without inheriting any app or tab grant.
+            try:
+                action,=voice_tasks.plan(goal,voice_tasks.Scope(chat=True),self.typed_memory)
+            except (AssistantError,ValueError):
+                action=None
+            if action and action.kind in ("reply","answer","number"):
+                answer=action.payload
+                if action.kind=="number":
+                    self.typed_memory.number=answer
+                    answer="That's "+str(answer)+"."
+                self.dialogue.set_goal(goal)
+                self.dialogue.result=answer
+                self.status.set(answer)
+                return
         previous = self.dialogue.result
         evidence = self.evidence if self.evidence and previous==self.evidence.body else None
         self.evidence = evidence
@@ -1199,7 +1236,8 @@ class Launcher:
                     else:
                         draft_source=None
                     result = (parse_draft(goal,last_note,draft_source) or parse_note(task,previous)
-                              or parse_site(goal) or (propose(goal,token) if compound(goal) else plan(task,token)))
+                              or parse_site(goal) or (action if action and action.kind=="chat" else None)
+                              or (propose(goal,token) if compound(goal) else plan(task,token)))
                     if evidence and isinstance(result,Note) and result.body==evidence.body:
                         result=documents.copy_of(result,draft_source)
             except Exception as exc:
@@ -1280,6 +1318,14 @@ class Launcher:
                     self.status.set("Review inferred steps. New disposable note only. No saving or sending.\n"
                                     + "\n".join(f"{i}. {c.label}" for i,c in enumerate(result.preview.steps,1)))
                     self.run_button.pack(side="left",pady=(8,0))
+                elif isinstance(result,voice_tasks.Action) and result.kind=="chat":
+                    self.pending=result
+                    self.note_deadline=time.monotonic()+90
+                    self.status.set("Ask local Ollama with up to two recent typed exchanges? No app actions. Stop clears this context.")
+                    self.show_report(result.payload)
+                    self.run_button.configure(text="Ask locally")
+                    self.run_button.pack(side="left",pady=(8,0))
+                    self._fit_height()
                 elif isinstance(result,Plan):
                     self.pending = result
                     if not result.calculation:
@@ -1475,6 +1521,42 @@ class Launcher:
 
     def start_run(self):
         proposal = self.pending
+        if isinstance(proposal,voice_tasks.Action) and proposal.kind=="chat":
+            token=self.cancel
+            if token.is_set() or time.monotonic()>=self.note_deadline:
+                self.stop()
+                return
+            self.pending=None
+            self.run_button.pack_forget()
+            self.entry.configure(state="disabled")
+            self.status.set("Thinking locally…")
+            def ask():
+                try:
+                    answer=voice_tasks.local_answer(proposal.payload,self.typed_memory,token)
+                except Exception:
+                    answer="Local Ollama couldn't answer. Check the model and try again."
+                self.events.put((token,{"message":answer,"final":True,"report_text":answer}))
+            self.worker=threading.Thread(target=ask,daemon=True)
+            self.worker.start()
+            return
+        if isinstance(proposal,chrome_launch.Launch):
+            token=self.cancel
+            if (token.is_set() or time.monotonic()>=self.note_deadline or
+                    chrome_launch.parse_launch(self.goal.get())!=proposal):
+                self.stop()
+                self.status.set("Chrome review expired or changed. Review again.")
+                return
+            self.pending=None
+            self.run_button.pack_forget()
+            self.entry.configure(state="disabled")
+            self.dialogue.started()
+            self.status.set("Starting isolated Chrome. Stop cancels the launch.")
+            def open_chrome():
+                result=chrome_launch.launch(proposal,token,self.chrome_closed)
+                self.events.put((token,{"message":result,"final":True}))
+            self.worker=threading.Thread(target=open_chrome,daemon=True)
+            self.worker.start()
+            return
         if isinstance(proposal,desktop_control.Task):
             if time.monotonic()>=self.note_deadline:
                 self.reset_task()
@@ -1759,6 +1841,7 @@ if __name__ == "__main__":
         try:
             window.mainloop()
         finally:
+            launcher.chrome_closed.set()
             keys.close()
         if not launcher.restart:
             break

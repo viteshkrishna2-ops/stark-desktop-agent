@@ -1,5 +1,15 @@
 # Stark for Windows | Local preview
 
+**Open a site directly.** Type or say “Open Chrome and open web WhatsApp”,
+“Open WhatsApp Web in Chrome”, “Open Chrome”, or “Open public Python docs”.
+Check the destination and choose **Open Chrome**. Voice listening ends before
+review. Stark uses a temporary Google Chrome window from Program Files and
+checks the executable and landing URL. It does not inspect page text, sign
+in, read messages or attach to your personal tabs. Close the temporary
+window when finished. Quitting Stark closes it too. Browser tasks beyond
+opening a site still need a separate review.
+
+
 **Start here.** Double-click **Start-Stark-Unified.cmd** in this folder.
 The desktop shortcut **Stark** opens this same launcher. Open it first.
 Keep one copy running. The console can be

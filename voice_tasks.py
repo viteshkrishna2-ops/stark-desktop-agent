@@ -12,6 +12,7 @@ import threading
 import desktop_control as dc
 from desktop_goals import Objective
 from command_language import arithmetic, request, direct_launch
+from chrome_launch import parse_launch
 from browser_agent import Agent, MANUAL, PRIVATE, MissingControl, parse as browser_parse
 from web_plan import AssistantError, ENDPOINT, INJECTION, MODEL, SENSITIVE
 from runtime import check_model, start_server
@@ -223,6 +224,10 @@ def plan(text,scope,memory):
     basic=conversation(text,memory,scope)
     if basic:
         return (basic,)
+    if parse_launch(text):
+        return (Action("chrome_review",text),)
+    if re.search(r"(?i)\b(?:chrome|whats?\s*app)\b",text):
+        raise Clarify("Please name just one destination, such as open WhatsApp Web in Chrome. No account or message access.")
     launch=direct_launch(text)
     if launch:
         return (Action("review",launch),)

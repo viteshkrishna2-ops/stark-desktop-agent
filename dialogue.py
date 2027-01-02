@@ -1,5 +1,6 @@
 """Session-local conversational continuity. No personal disk history or new authority."""
 import re
+from chrome_launch import parse_launch
 from dataclasses import dataclass
 from calculator_controls import arithmetic
 from local_assistant import AssistantError
@@ -25,6 +26,8 @@ class Dialogue:
             if self.result:
                 return self.result
             raise AssistantError("No verified result from the previous task.")
+        if parse_launch(text):
+            return text
         if re.search(r"(?i)\bwhats?\s*app\b",text):
             raise AssistantError("WhatsApp account access and messaging are unavailable. Nothing opened or sent.")
         from site_search import followup
@@ -48,6 +51,10 @@ class Dialogue:
 
     def finished(self, message):
         # Only explicit observed results may be answered conversationally.
+        launch=parse_launch(self.goal)
+        if launch and message==launch.result():
+            self.result=message
+            return
         control=re.fullmatch(r"([1-9]|10)/\1 verified in (?:1 window|[23] windows)\. "
                              r"(?:changed|already|visible|ocr)(?:, (?:changed|already|visible|ocr))*\.",message)
         if re.fullmatch(r"([123])/\1 goals? verified in (?:1 window|[23] windows)\. [A-Za-z0-9 ()_./-]{1,755}\.",message):

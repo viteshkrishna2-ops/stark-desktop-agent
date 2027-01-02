@@ -149,6 +149,9 @@ class Session:
                 break
             kind,value=action.kind,action.payload
             context=None
+            if kind=="chrome_review":
+                self.launch_review=value
+                return "I'll turn off the microphone. Check the destination and approve Open Chrome."
             if kind=="review":
                 self.launch_review=value
                 return "To open "+value[5:]+", say review launch. I'll turn off the mic and show the plan for approval."
@@ -284,6 +287,12 @@ class Session:
                 except Clarify as exc:
                     answer=str(exc)
                 self.say(answer)
+                if self.launch_review:
+                    from chrome_launch import parse_launch
+                    if parse_launch(self.launch_review):
+                        self.guard()
+                        self.post("launch_review",self.launch_review)
+                        break
         except Exception:
             if not self.stop.is_set():
                 self.reason="Session paused. Check the window, tab and local speech devices. No automatic retry."

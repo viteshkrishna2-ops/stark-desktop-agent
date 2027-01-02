@@ -471,7 +471,8 @@ class Panel:
                 continue
             if kind=="launch_review":
                 # Only open the regular manual review. Never use automatic voice launch.
-                if data not in ("open calculator","open notepad","open character map"):
+                from chrome_launch import parse_launch
+                if data not in ("open calculator","open notepad","open character map") and not parse_launch(data):
                     continue
                 self.end()
                 a.goal.set(data)
