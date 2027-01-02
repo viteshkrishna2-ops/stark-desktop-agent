@@ -62,6 +62,20 @@ through `LOCAL_ASSISTANT_WHISPER_LANGUAGE`.
 
 ### Check your microphone
 
+For conversation, press the Quick Bar mic or **Talk to Stark**. Wait for
+**Listening** before each turn. Try “Hi Stark”, “How are you?”, “What is seven
+into six?”, “Double that”, then “Stop”. **Dictate** fills the task field.
+**Speak once** uses separate single-task permissions.
+
+For general questions, turn on **Settings → General questions with local
+Ollama** before starting the conversation. Approve the new scope. Two recent
+question and answer pairs are available to the local model until the session
+ends. A model reply cannot run a command.
+
+“Open Calculator” in conversation offers a separate review. Say “Review
+launch” on the next turn to end listening and see the plan, or “Stop” to
+cancel. Opening the app still requires manual approval.
+
 Choose **Settings → Scope & permissions → Mic check → Start mic check**. Leave the
 keyboard and pointer alone. Stay quiet for two seconds, say **Hey Stark**
 once when prompted, then wait for the prompt to say **What is seven into

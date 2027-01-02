@@ -21,6 +21,20 @@ def ready(data):
 
 
 class RecognitionTests(TestCase):
+    def test_soft_onset_needs_quiet_background(self):
+        quiet=voice.SpeechEnd(soft=True)
+        noisy=voice.SpeechEnd(soft=True)
+        for _ in range(20):
+            quiet.feed(.0001)
+            noisy.feed(.001)
+        for _ in range(4):
+            quiet.feed(.0018)
+            noisy.feed(.0018)
+        self.assertTrue(quiet.started)
+        self.assertFalse(noisy.started)
+        self.assertFalse(any(quiet.feed(0) for _ in range(23)))
+        self.assertTrue(quiet.feed(0))
+
     @patch("voice.configured_model",return_value="")
     @patch("voice.windows_speech")
     def test_missing_whisper_does_not_open_a_fallback_microphone(self,windows,model):

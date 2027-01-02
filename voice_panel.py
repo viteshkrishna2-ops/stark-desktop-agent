@@ -469,6 +469,22 @@ class Panel:
             key,kind,data=self.events.get_nowait()
             if key is not self.key:
                 continue
+            if kind=="launch_review":
+                # Only open the regular manual review. Never use automatic voice launch.
+                if data not in ("open calculator","open notepad","open character map"):
+                    continue
+                self.end()
+                a.goal.set(data)
+                token=a.cancel=threading.Event()
+                def review_when_idle(goal=data):
+                    if a.closed or token.is_set() or a.cancel is not token or self.active or a.goal.get()!=goal:
+                        return
+                    if a.worker.is_alive():
+                        a.root.after(60,review_when_idle)
+                    else:
+                        a.begin()
+                review_when_idle()
+                continue
             if kind in ("done","failed"):
                 self.end()
                 a.status.set(data)

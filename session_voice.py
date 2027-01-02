@@ -81,9 +81,9 @@ def levels(room,phrase):
         raise AssistantError("Mic returned silence. Unmute it and check Settings → System → Sound → Input.")
     if np.mean(np.abs(phrase)>=.995)>.001:
         raise AssistantError("Mic clipped. Lower the input volume and retry.")
-    if not .005<=level<=1 or noise>.02 or level<5*noise:
+    if not .0015<=level<=1 or noise>.02 or level<5*noise:
         raise AssistantError("Speech too soft or room too noisy. Move closer or use a headset and retry.")
-    return max(.001,noise),round(20*np.log10(level/noise))
+    return noise,round(20*np.log10(level/noise))
 
 
 class Audio:
@@ -188,7 +188,16 @@ class Audio:
             return ""
         self.indicator(mode)
         try:
-            return transcribe(Event(),self.stop,seconds,on_decode=lambda:self.indicator("decode"),
+            decoding=False
+            def decode():
+                nonlocal decoding
+                decoding=True
+                self.indicator("decode")
+            text=transcribe(Event(),self.stop,seconds,on_decode=decode,
                               floor=self.floor,quick=quick,expected=self.device)
+            if decoding and not text.strip() and not self.stop.is_set():
+                from microphone import AudioIssue
+                raise AudioIssue("I heard audio but couldn't make out the words. Please repeat after Listening.",retry=True)
+            return text
         finally:
             self.indicator("off")

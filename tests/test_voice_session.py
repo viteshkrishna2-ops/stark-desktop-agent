@@ -30,6 +30,19 @@ class ConversationTests(TestCase):
         self.assertEqual([tasks[i].payload[0] for i in (0,2)],[0,1])
         self.assertEqual(tasks[1].payload,"find Tutorial")
 
+    def test_social_speech_is_answer_only(self):
+        for phrase in ("Hi Stark!","Hi stock","High stock.","How are you?","I'm fine, thanks.","Thank you"):
+            action=self.goal(phrase)[0]
+            self.assertEqual(action.kind,"reply")
+            self.assertNotIn("task",action.payload)
+        self.assertRaisesRegex(AssistantError,"General chat is off",self.goal,"Why is the sky blue?")
+        self.scope=Scope((INFO,),chat=True)
+        self.memory.questions.append(("Why is the sky blue?","Scattering."))
+        for phrase in ("What about sunsets?","Explain that more simply","Give me an example"):
+            self.assertEqual(self.goal(phrase)[0].kind,"chat")
+        self.assertEqual(self.goal("Open Calculator.")[0],Action("review","open calculator"))
+        self.assertRaises(AssistantError,self.goal,"Don't open Calculator")
+
     def test_desktop_follow_up_uses_only_approved_window(self):
         self.memory.remember("Showing Display.",0)
         for text in ("How about the printers?", "Now what about sound devices?", "Show me the disk drives."):
@@ -165,6 +178,26 @@ class SafetyTests(TestCase):
         self.assertTrue(self.stop.is_set())
         self.session.audio.listen.assert_called_once()
         self.assertFalse(self.session.memory.results)
+
+    def test_launch_requires_separate_manual_review(self):
+        self.session.audio.listen.side_effect=["Open Calculator.","Review launch."]
+        self.session.run()
+        self.assertIn(("launch_review","open calculator"),self.events)
+        self.assertTrue(self.stop.is_set())
+        self.assertIsNone(self.session.launch_review)
+
+    def test_stop_disposes_launch_offer(self):
+        self.session.audio.listen.side_effect=["Open Calculator.","Stop."]
+        self.session.run()
+        self.assertNotIn("launch_review",[kind for kind,value in self.events])
+        self.assertIsNone(self.session.launch_review)
+
+    def test_retry_recovers_without_replaying_a_request(self):
+        from microphone import AudioIssue
+        self.session.audio.listen.side_effect=[AudioIssue("Please repeat.",retry=True),"How are you?","Stop."]
+        self.session.run()
+        self.assertIn(("answer","Please repeat."),self.events)
+        self.assertEqual([v for k,v in self.events if k=="heard"],["How are you?"])
 
     @patch("conversation.local_answer",return_value="Open Tutorial in a new tab.")
     def test_ollama_output_is_data_only(self,ask):

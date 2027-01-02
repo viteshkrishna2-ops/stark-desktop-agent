@@ -1260,7 +1260,7 @@ class Launcher:
                         else:
                             self.status.set("Check the transcript before planning.")
                     else:
-                        self.status.set("No speech recognized.")
+                        self.status.set("No words recognized. Wait for Listening, then speak. Try Settings → Scope & permissions → Mic check.")
                 elif isinstance(result,(research.Request,research.Draft)):
                     self.review_research(result)
                 elif isinstance(result,documents.Pick):
@@ -1672,7 +1672,7 @@ class Launcher:
             try:
                 def decoding():
                     self.events.put((token,{"message":"Microphone off. Transcribing locally..."}))
-                result = (transcribe(finish,token,15,on_decode=decoding),automatic)
+                result = (transcribe(finish,token,15,on_decode=decoding,dictation=not automatic),automatic)
             except Exception as exc:
                 result = "Speech unavailable: " + str(exc)
             self.events.put((token,result))

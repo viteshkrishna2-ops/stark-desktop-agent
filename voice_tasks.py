@@ -11,7 +11,7 @@ import threading
 
 import desktop_control as dc
 from desktop_goals import Objective
-from command_language import arithmetic, request
+from command_language import arithmetic, request, direct_launch
 from browser_agent import Agent, MANUAL, PRIVATE, MissingControl, parse as browser_parse
 from web_plan import AssistantError, ENDPOINT, INJECTION, MODEL, SENSITIVE
 from runtime import check_model, start_server
@@ -168,8 +168,24 @@ def conversation(text,memory,scope):
     if recalled:
         return Action("reply",recalled)
     lower=text.lower()
-    if lower in ("hi","hello","hello stark","hey stark","are you there","how are you"):
-        return Action("reply","I'm here. What would you like to do?")
+    # Full greetings only. Sound-alikes never wake Stark or authorize a command.
+    social=lower.replace(",","").strip()
+    if re.fullmatch(r"(?:hi|hey|hello|good morning|good afternoon|good evening)(?: stark)?|(?:hi|high) stock",social):
+        return Action("reply","Hi! How's your day going?")
+    if social in ("how are you","how are you doing","how's it going","how are you stark","what's up"):
+        return Action("reply","I'm doing well, thanks for asking. How about you?")
+    if social in ("are you there","can you hear me","hear me","are you listening","can you hear me stark","hear me stark"):
+        return Action("reply","Yes, I can hear you.")
+    if re.fullmatch(r"(?:(?:i'm|i am|doing|i'm doing) )?(?:good|fine|great|well|pretty good)(?: thanks| thank you)?",social):
+        return Action("reply","Glad to hear it. What's been going well?")
+    if social in ("i'm tired","i am tired","it's been a long day","i had a rough day"):
+        return Action("reply","That sounds tiring. Want to talk about what happened?")
+    if social in ("thanks","thank you","thanks stark","thank you stark"):
+        return Action("reply","You're welcome.")
+    if social in ("let's talk","talk to me","let's chat","just chatting","i want to talk"):
+        return Action("reply","Of course. What's on your mind?")
+    if social in ("who are you","what's your name","what is your name"):
+        return Action("reply","I'm Stark, your local voice assistant.")
     if lower in ("help","what can you do","what can i ask","what is approved"):
         return Action("reply","I can answer questions, do arithmetic, and recall recent results."+
             (" Ask me to show a view in an approved window." if scope.windows else "")+
@@ -207,6 +223,9 @@ def plan(text,scope,memory):
     basic=conversation(text,memory,scope)
     if basic:
         return (basic,)
+    launch=direct_launch(text)
+    if launch:
+        return (Action("review",launch),)
     if BAD.search(text) or INJECTION.search(text) or PRIVATE.search(text) or MANUAL.search(text):
         raise Clarify("That needs manual review. No new action taken.")
     parts=re.split(r"(?i)[,.]? (?:and then|then|after that),? ",text)
@@ -242,7 +261,7 @@ def plan(text,scope,memory):
             actions.append(Action("browser",clause))
             context="browser"
             continue
-        if app is None and follow and not re.search(r"(?i)\b(?:in|inside|using)\b",part):
+        if app is None and follow and not (memory.questions and context is None) and not re.search(r"(?i)\b(?:in|inside|using)\b",part):
             app=context if isinstance(context,int) else 0 if len(scope.windows)==1 else None
             if app is not None:
                 part="Show me "+follow[1]+" in "+scope.windows[app].title
@@ -257,10 +276,13 @@ def plan(text,scope,memory):
                     context=app
                     continue
             raise Clarify("Ask to show a view or prepare a search field. No typing by voice.")
-        if (len(parts)==1 and scope.chat and not SENSITIVE.search(part) and
-                re.match(r"(?i)^(?:what|why|who|how|when|where|explain|tell me about|describe|can you explain)\b",part)):
+        if (len(parts)==1 and not SENSITIVE.search(part) and
+                (re.match(r"(?i)^(?:what|why|who|how|when|where|which|is|are|does|do|can|explain|tell me|describe|i'm|i am|i feel|i like|i had|i was|let's)\b",part)
+                 or memory.questions and re.match(r"(?i)^(?:give me an example|go on|continue|more|say more|simplify|in simpler words)\b",part))):
+            if not scope.chat:
+                raise Clarify("General chat is off. In Settings, enable General questions with local Ollama, then start a new conversation.")
             return (Action("chat",part),)
-        raise Clarify("I couldn't match that to an approved task. Try naming the window or tab.")
+        raise Clarify("I didn't quite understand. Could you say that another way?")
     return tuple(actions)
 
 

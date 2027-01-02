@@ -136,7 +136,7 @@ def preview_silence(model,samples,language,cancel):
     return future
 
 
-def transcribe(finish, cancel, seconds, on_decode=None, *, floor=None, quick=None, expected=None):
+def transcribe(finish, cancel, seconds, on_decode=None, *, floor=None, quick=None, expected=None, dictation=False):
     if cancel.is_set():
         return ""
     path = configured_model()
@@ -151,7 +151,7 @@ def transcribe(finish, cancel, seconds, on_decode=None, *, floor=None, quick=Non
     if finish.is_set() or cancel.is_set():
         return ""
     blocks = []
-    gate = SpeechEnd(floor)
+    gate = SpeechEnd(floor, soft=bool(quick) or dictation)
     first=None
     short=None
     pending=None
@@ -202,8 +202,10 @@ def transcribe(finish, cancel, seconds, on_decode=None, *, floor=None, quick=Non
                 break
     if cancel.is_set() or not gate.started or len(blocks) < 5:
         discard.set()
-        if quick and not cancel.is_set() and len(blocks)>20 and peak<.00001:
+        if (quick or dictation) and not cancel.is_set() and len(blocks)>20 and peak<.00001:
             raise AudioIssue("Microphone returned silence. Unmute it and check the Windows input level.")
+        if (quick or dictation) and not cancel.is_set() and peak>=.0005:
+            raise AudioIssue("No clear speech above room noise. Move closer or run Mic check.",retry=True)
         return ""
     if not finish.is_set() and gate.quiet < 6:
         discard.set()
@@ -235,14 +237,17 @@ def transcribe(finish, cancel, seconds, on_decode=None, *, floor=None, quick=Non
 class SpeechEnd:
     """50 ms blocks. Whisper VAD still validates action transcripts."""
     END_BLOCKS=24
-    def __init__(self, floor=None):
+    def __init__(self, floor=None, *, soft=False):
         self.floor = .001 if floor is None else floor
+        self.soft = soft
         self.calibrated = floor is not None
         self.active = self.quiet = 0
         self.started = False
 
     def feed(self, rms):
-        if rms >= max(.003, self.floor * 3):
+        # Only consider softer onsets after observing a quiet room. Keep the
+        # existing endpoint, Whisper VAD and confidence checks for every turn.
+        if rms >= max(.0007 if self.soft else .003, self.floor * 3):
             self.active += 1
             self.started |= self.active >= 3
             self.quiet = 0

@@ -20,7 +20,8 @@ from unified import Launcher
 from web_plan import AssistantError
 
 
-def check(live=False,voice="Microsoft David Desktop",interrupt=False):
+def check(live=False,voice="Microsoft David Desktop",interrupt=False,conversation=False):
+    assert not conversation or not (live or interrupt)
     words=(["Show me the sound device in System Information.",
             "What about the disk drives?",
             "Open Tutorial in a new tab.",
@@ -28,6 +29,8 @@ def check(live=False,voice="Microsoft David Desktop",interrupt=False):
             "Find tutorial in the browser.",
             "What was the result?", "Stop."] if live else
            ["What is six times seven?","Double that.","What was the result?","What came before that?","Stop."])
+    if conversation:
+        words=["Hi Stark.","How are you?","What is seven into six?","Double that.","Open Calculator.","Stop."]
     if interrupt:
         words.pop()  # Stop during the last answer instead.
     wake,cut,stop,question,*files=fixtures(voice,["Hey Stark.","Stark listen.","Stark stop.",
@@ -53,6 +56,10 @@ def check(live=False,voice="Microsoft David Desktop",interrupt=False):
         assert mode in ("quick","wake-pcm","wake-pcm-alt")
         return speech(mode,token,**kw)
     cuts=[]
+    if conversation:
+        import numpy as np
+        quiet=np.frombuffer(files[1],"<i2").astype(float)
+        files[1]=b"\0"*16000+(quiet*(300/max(abs(quiet)))).astype("<i2").tobytes()
     with patch("session_voice.speech",side_effect=silent), \
             patch("voice_consent.location",return_value=None), \
             patch("tkinter.messagebox.askyesno",side_effect=AssertionError("Unexpected modal consent")):
@@ -102,6 +109,24 @@ def check(live=False,voice="Microsoft David Desktop",interrupt=False):
             root.update()
             activate(root)
             wait(root,lambda:dc.foreground()==hwnd(root),3)
+            if conversation:
+                with patch("sounddevice.InputStream",side_effect=microphone), \
+                        patch("voice_panel.Session",Recorder):
+                    app.primary_mic_action()
+                    root.update()
+                    assert panel.request and not panel.session and panel.mic.cget("text")=="Mic off"
+                    panel.once.invoke()
+                    session=panel.session
+                    assert session and not session.scope.chat and not session.scope.interrupt
+                    wait(root,lambda:not panel.active,120)
+                    answers=[v for k,v in trace if k=="answer"]
+                    assert len(answers)==6 and answers[1].startswith("Hi!") and "well" in answers[2],answers
+                    assert answers[3:5]==["That's 42.","That's 84."] and "review launch" in answers[5]
+                    assert not files and not app.pending and not session.memory.results
+                    assert "Stopped" in app.status.get() and panel.mic.cget("text")=="Mic off"
+                    assert all(("voice",v) in trace for v in answers)
+                    print("Quick Bar conversation, quiet speech, launch review boundary and Stop passed")
+                    return
             app.set_settings(True)
             if interrupt:
                 panel.button.invoke()
@@ -172,8 +197,9 @@ def check(live=False,voice="Microsoft David Desktop",interrupt=False):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
+    parser.add_argument("--conversation",action="store_true",help="Quick Bar with synthetic conversation and no launch permission.")
     parser.add_argument("--live",action="store_true",help="Open a new Windows utility and isolated public Python docs.")
     parser.add_argument("--interrupt",action="store_true",help="Check Mic check, real-time turns and reply cancellation.")
     parser.add_argument("--voice",default="Microsoft David Desktop",help="Installed Windows synthesis voice for generated input.")
     args=parser.parse_args()
-    check(args.live,args.voice,args.interrupt)
+    check(args.live,args.voice,args.interrupt,args.conversation)

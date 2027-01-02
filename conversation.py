@@ -24,6 +24,7 @@ class Session:
         self.stamp=dc.last_input()
         self.deadline=time.monotonic()+300
         self.memory=Memory()
+        self.launch_review=None
         self.audio=Audio(stop,self.indicate)
         self.device=self.audio.device=microphone.default_input()
         self.check_device_at=0
@@ -131,6 +132,7 @@ class Session:
         return target.title+" is showing "+label+"."
 
     def handle(self,text):
+        self.launch_review=None
         try:
             actions=plan(text,self.scope,self.memory)
         except AssistantError as error:
@@ -147,6 +149,9 @@ class Session:
                 break
             kind,value=action.kind,action.payload
             context=None
+            if kind=="review":
+                self.launch_review=value
+                return "To open "+value[5:]+", say review launch. I'll turn off the mic and show the plan for approval."
             if kind=="reply":
                 if self.browser and not self.memory.results:
                     self.browser.previous=None
@@ -172,7 +177,7 @@ class Session:
                     answer=local_answer(value,self.memory,self.stop)
                 except Exception:
                     self.guard()
-                    raise Clarify("The local model couldn't answer. You can still ask for a task.")
+                    raise Clarify("I couldn't reach a usable answer from local Ollama. Check the local model. We can still chat or do maths.")
             elif kind=="number":
                 answer="That's "+str(value)+"."
             elif kind=="answer":
@@ -262,11 +267,18 @@ class Session:
                     break
                 if not text or SLEEP.fullmatch(text):
                     if not self.scope.wake:
+                        if not text:
+                            self.reason="No speech detected. Mic off. Try Mic check in Settings, then speak when Listening appears."
                         break
+                    self.launch_review=None
                     self.awaken()
                     continue
                 self.turns+=1
                 self.post("heard",text)
+                if self.launch_review and re.fullmatch(r"(?i)review launch[.!?]?",text):
+                    self.guard()
+                    self.post("launch_review",self.launch_review)
+                    break
                 try:
                     answer=self.handle(text)
                 except Clarify as exc:
@@ -281,6 +293,7 @@ class Session:
                     pass
         finally:
             self.stop.set()
+            self.launch_review=None
             self.memory.clear()
             if self.browser:
                 self.browser.previous=None
